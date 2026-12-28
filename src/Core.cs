@@ -24,6 +24,7 @@ namespace Declutr
         public Status Status;
         public bool Missing;
         public string Problem;        // why the last "Empty Bin" left it here
+        public bool Gif { get { return Path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase); } }
         public string Name { get { return System.IO.Path.GetFileName(Path); } }
         public string Folder { get { return System.IO.Path.GetDirectoryName(Path); } }
     }
@@ -250,7 +251,7 @@ namespace Declutr
 
         public Dictionary<Act, Key> Keys = new Dictionary<Act, Key>(Defaults);
         public string Folder = "", Theme = "system", LastVersion = "", MoveTo = "";
-        public bool Muted = false, AutoPlay = true, Updates = true, FullSize = false;
+        public bool Muted = false, AutoPlay = true, Updates = true, FullSize = false; public int GridSize = 170;
         public List<string> Skip = new List<string>();
         readonly string file;
 
@@ -272,6 +273,7 @@ namespace Declutr
                 else if (k == "version") LastVersion = v;
                 else if (k == "moveto") MoveTo = v;
                 else if (k == "fullsize") FullSize = v == "yes";
+                else if (k == "gridsize") { int n; if (int.TryParse(v, out n)) GridSize = Math.Max(90, Math.Min(420, n)); }
                 else if (k == "skip") { if (v != "") Skip.Add(v); }
                 else if (k.StartsWith("key.") && Enum.TryParse(k.Substring(4), out a) && Enum.TryParse(v, out key) && Allowed(key)) { Keys[a] = key; if (a == Act.Move) move = true; }
             }
@@ -282,7 +284,7 @@ namespace Declutr
 
         public void Save()
         {
-            var o = new List<string> { "folder=" + Folder, "theme=" + Theme, "muted=" + (Muted ? "yes" : "no"), "autoplay=" + (AutoPlay ? "yes" : "no"), "updates=" + (Updates ? "yes" : "no"), "version=" + LastVersion, "moveto=" + MoveTo, "fullsize=" + (FullSize ? "yes" : "no") };
+            var o = new List<string> { "folder=" + Folder, "theme=" + Theme, "muted=" + (Muted ? "yes" : "no"), "autoplay=" + (AutoPlay ? "yes" : "no"), "updates=" + (Updates ? "yes" : "no"), "version=" + LastVersion, "moveto=" + MoveTo, "fullsize=" + (FullSize ? "yes" : "no"), "gridsize=" + GridSize };
             o.AddRange(Skip.Select(s => "skip=" + s));
             o.AddRange(Keys.Select(k => "key." + k.Key + "=" + k.Value));
             File.WriteAllLines(file, o, new UTF8Encoding(false));

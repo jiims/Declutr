@@ -76,7 +76,7 @@ namespace Declutr
 
         public const string IBack = "M14,4 L6,12 L14,20", IGear = "M4,7 H13 M19,7 H20 M4,17 H5 M11,17 H20 M16,4 A3,3 0 1 1 15.99,4 M8,14 A3,3 0 1 1 7.99,14",
             IBin = "M4,7 H20 M9,7 V4 H15 V7 M6,7 L7,20 H17 L18,7 M10,11 V16 M14,11 V16", ICheck = "M5,13 L10,18 L20,6", ISave = "M7,4 H17 V20 L12,16 L7,20 Z",
-            IUndo = "M8,5 L4,9 L8,13 M4,9 H14 A5,5 0 0 1 14,19 H9", IFolder = "M3,6 H9 L11,8 H21 V19 H3 Z", IMove = "M3,6 H9 L11,8 H21 V19 H3 Z M9,13.5 H15 M12.5,11 L15,13.5 L12.5,16", IPlay = "M8,5 L19,12 L8,19 Z";
+            IUndo = "M8,5 L4,9 L8,13 M4,9 H14 A5,5 0 0 1 14,19 H9", IFolder = "M3,6 H9 L11,8 H21 V19 H3 Z", IMove = "M3,6 H9 L11,8 H21 V19 H3 Z M9,13.5 H15 M12.5,11 L15,13.5 L12.5,16", IPlay = "M8,5 L19,12 L8,19 Z", IPicture = "M3,4 H21 V20 H3 Z M3,16 L9,10 L15,16 L18,13 L21,16";
         public static System.Windows.Shapes.Path Icon(string data, double size, Brush color)
         {
             return new System.Windows.Shapes.Path { Data = Geometry.Parse(data), Stroke = color, StrokeThickness = size / 9, Width = size, Height = size, Stretch = Stretch.Uniform,

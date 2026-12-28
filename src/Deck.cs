@@ -18,7 +18,9 @@ namespace Declutr
     class Card : Grid
     {
         public readonly Item Item;
-        public Video Player;
+        public Video Player; Gif gif;
+        public bool Moves { get { return Item.Video || Item.Gif; } }
+        public ImageSource Shown { get { return picture.Source; } }       // for the tests
         public bool Failed;
         readonly Image picture = new Image { Stretch = Stretch.Fill };
         readonly TextBlock note;
@@ -42,7 +44,7 @@ namespace Declutr
             pics.Get(item, Pictures.Card, b =>
             {
                 if (b == null) { if (Player == null || Player.W == 0) Fail(); return; }
-                picture.Source = b; natural = Math.Max(b.PixelWidth, b.PixelHeight); if (Player == null || Player.W == 0) { aspect = b.PixelWidth / (double)b.PixelHeight; Fit(room); }
+                if (gif == null || !gifShown) picture.Source = b; natural = Math.Max(b.PixelWidth, b.PixelHeight); if (Player == null || Player.W == 0) { aspect = b.PixelWidth / (double)b.PixelHeight; Fit(room); }
             }, wanted);
         }
 
@@ -63,18 +65,21 @@ namespace Declutr
 
         public void Play(bool muted, bool start)
         {
+            if (Item.Gif) { if (gif == null) gif = new Gif(Item.Path, start, b => { gifShown = true; picture.Source = b; if (natural == 0) { natural = Math.Max(b.PixelWidth, b.PixelHeight); aspect = b.PixelWidth / (double)b.PixelHeight; Fit(room); } }); return; }
             if (Player != null) return;
             var p = Player = new Video(Item.Path, muted, start) { Visibility = Visibility.Hidden };
             p.Ready += () => { if (Player != p) return; aspect = p.W / (double)p.H; note.Text = ""; Failed = false; Fit(room); still = true; See(); if (Playing != null) Playing(); };
             p.Failed += () => { if (Player != p) return; Failed = true; note.Text = "Windows can't play this video here. You can still open it in another app."; Close(); if (Playing != null) Playing(); };
             Children.Insert(2, p); p.Visibility = Visibility.Visible; still = false; p.Width = p.Height = 1;
         }
-        bool still, moving;
+        bool still, moving, gifShown;
+        public bool Started { get { return Player != null || gif != null; } }
+        public void Pause(bool stop) { if (gif != null) gif.Paused = stop; else if (Player != null) { if (stop) Player.Pause(); else Player.Play(); } }
         /// <summary>The video shows only while the card lies still; a moving card shows its picture.</summary>
         void See() { if (Player == null || !still) return; Player.Width = Player.Height = double.NaN; Player.Visibility = moving ? Visibility.Hidden : Visibility.Visible; }
 
         /// <summary>Lets go of the file, so that it can be moved.</summary>
-        public void Close() { if (Player == null) return; var p = Player; Player = null; p.Close(); Children.Remove(p); p.Dispose(); }
+        public void Close() { if (gif != null) { gif.Stop(); gif = null; } if (Player == null) return; var p = Player; Player = null; p.Close(); Children.Remove(p); p.Dispose(); }
 
         public void Stamp(string s, Brush color, double strength, HorizontalAlignment side)
         {
@@ -201,7 +206,7 @@ namespace Declutr
                 if (now == null) { now = entering ?? Make(Current); if (now.Parent == null) stage.Children.Add(now); }
                 now.Opacity = 1; now.IsHitTestVisible = true; Panel.SetZIndex(now, 1);
                 now.Playing += Words;
-                if (now.Item.Video) wait.Start();
+                if (now.Item.Gif) StartVideo(); else if (now.Item.Video) wait.Start();
             }
             Prepare(); Words();
             if (Current == null) Finished();
@@ -319,12 +324,11 @@ namespace Declutr
         void Settle() { if (now != null) { now.Stamp("", Look.Pink, 0, HorizontalAlignment.Center); now.Glide(0, 0, 0, 160, null); } }
 
         // ----- video -----
-        void StartVideo() { if (now != null && now.Item.Video && !now.Item.Missing && now.Player == null && IsLoaded) { now.Play(app.Settings.Muted, !paused); Words(); } }
+        void StartVideo() { if (now != null && now.Moves && !now.Item.Missing && !now.Started && (IsLoaded || now.Item.Gif)) { now.Play(app.Settings.Muted, !paused); Words(); } }
         void TogglePlay()
         {
-            if (now == null || !now.Item.Video) return;
-            paused = !paused; if (now.Player == null) { StartVideo(); return; }
-            if (paused) now.Player.Pause(); else now.Player.Play();
+            if (now == null || !now.Moves) return;
+            paused = !paused; if (!now.Started) StartVideo(); else now.Pause(paused);
         }
         void ToggleMute() { app.Settings.Muted = !app.Settings.Muted; app.Settings.Save(); if (now != null && now.Player != null) now.Player.Muted = app.Settings.Muted; Words(); }
         void Seek(double part) { if (now != null && now.Player != null) now.Player.Position = TimeSpan.FromSeconds(now.Player.Length.TotalSeconds * part); }
@@ -338,7 +342,7 @@ namespace Declutr
         void OpenOutside(bool folder)
         {
             var i = Current; if (i == null || !File.Exists(i.Path)) return;
-            if (now != null && now.Player != null) { paused = true; now.Player.Pause(); }
+            if (now != null && now.Started) { paused = true; now.Pause(true); }
             try { if (folder) Process.Start("explorer.exe", "/select,\"" + i.Path + "\""); else Process.Start(i.Path); }
             catch (System.ComponentModel.Win32Exception) { app.Toast("No app on this PC opens this kind of file."); }
         }

@@ -13,13 +13,14 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 ## What it does
 
 - Biggest first, newest, oldest or shuffled
-- Videos, photos, screenshots, months or a single folder
+- Videos, photos, screenshots, months or a single folder. What you swiped in one folder stays swiped when you open the folder above it
+- See everything in a folder as a grid that fits the window, with a slider for the picture size
 - Exact copies: finds files that are the same byte for byte, and always leaves one
 - Similar photos: groups shots that look nearly the same, so you can keep the best one
 - Shrink videos: makes big MP4 and MOV videos smaller with the converter in Windows, at 1080p or in their own size
 - Move: one key sends a file to a folder you choose, and undo brings it back
 - Saved for later, undo for every swipe, and choices that are remembered when you come back
-- Videos play right on the card
+- Videos and GIFs play right on the card
 - Stats: charts and numbers for what you binned, kept and cleared, by day, month, time of day, kind and folder, and a CSV file for a spreadsheet
 - Light, dark or the same as Windows
 
@@ -54,7 +55,7 @@ Your choices and settings are in the `data` folder next to the app.
 
 ## Which files it can show
 
-JPG, PNG, GIF (the first frame), BMP, WebP, TIFF, HEIC, AVIF and camera raw, and MP4, MOV, MKV, AVI, WMV, WebM and more. Some, such as HEIC and HEVC, need Microsoft's free or paid extension from the Microsoft Store. A file that Windows can't show can still be swiped or opened in another app.
+JPG, PNG, GIF, BMP, WebP, TIFF, HEIC, AVIF and camera raw, and MP4, MOV, MKV, AVI, WMV, WebM and more. Some, such as HEIC and HEVC, need Microsoft's free or paid extension from the Microsoft Store. A file that Windows can't show can still be swiped or opened in another app.
 
 ## Tests
 

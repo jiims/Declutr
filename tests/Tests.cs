@@ -31,7 +31,10 @@ namespace Declutr
             var w = new MainWindow(Path.Combine(data, "speedui"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Show(); w.Open(root);
             while (!w.Scan.Done || w.Items().Count() < all.Count) Pump(100);
             t.Restart(); w.Home(); Pump(1); long home = t.ElapsedMilliseconds; t.Restart(); var d = Start(w, i => true, "All"); Pump(1); long deck = t.ElapsedMilliseconds; t.Restart(); for (int n = 0; n < 50; n++) { d.Press(n % 2 == 0 ? Key.Left : Key.Right, false, false); Pump(1); } long swipe = t.ElapsedMilliseconds / 50;
-            Console.WriteLine("      start page " + home + " ms, swipe page " + deck + " ms, each swipe " + swipe + " ms"); Is(home < 1500 && deck < 1500 && swipe < 100, "stays quick with " + all.Count + " files"); w.Close(); return bad;
+            Console.WriteLine("      start page " + home + " ms, swipe page " + deck + " ms, each swipe " + swipe + " ms"); Is(home < 1500 && deck < 1500 && swipe < 100, "stays quick with " + all.Count + " files");
+            t.Restart(); Browse(w, "All", i => true); w.UpdateLayout(); long open = t.ElapsedMilliseconds; Pump(200); var g = w.Tiles; Is(g.List.Count >= all.Count - 60 && g.Built > 0 && g.Built < 200, "the grid holds " + g.List.Count + " files but builds only " + g.Built);
+            t.Restart(); for (int n = 1; n <= 40; n++) { g.ScrollToVerticalOffset(g.ScrollableHeight * n / 40); g.UpdateLayout(); Pump(1); } long scroll = t.ElapsedMilliseconds / 40; g.ScrollToVerticalOffset(g.ScrollableHeight / 2); g.UpdateLayout(); var mid = g.First; t.Restart(); for (int n = 0; n < 30; n++) { g.Size = 90 + n * 11; Pump(1); } long slide = t.ElapsedMilliseconds / 30;
+            Is(Math.Abs(g.List.IndexOf(g.First) - g.List.IndexOf(mid)) < g.Columns, "changing the size keeps your place"); Console.WriteLine("      grid opens in " + open + " ms, each jump " + scroll + " ms, each step of the slider " + slide + " ms"); Is(open < 1500 && scroll < 100 && slide < 150, "the grid stays quick"); w.Close(); return bad;
         }
         static List<Item> ScanAll(string root, Store s, params string[] skip) { var c = new Scanner(root); c.Start(s, skip); c.Wait(); return c.Snapshot(); }
         static Item Named(IEnumerable<Item> l, string n) { return l.First(i => i.Name == n); }
@@ -42,7 +45,7 @@ namespace Declutr
             string root = Path.GetFullPath(a[0]), data = Path.GetFullPath(a[1]); shots = Path.GetFullPath(a[2]); Directory.CreateDirectory(shots);
             if (a.Length > 3 && a[3] == "screens") return Screens(root, data, false);
             if (a.Length > 3 && a[3] == "videos") return Screens(root, data, true);
-            if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
+            if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
             var near = new DateTime(2025, 12, 25);
             Is(Media.DateOf("IMG_20230412_1.jpg", near) == new DateTime(2023, 4, 12), "date from a phone name");
             Is(Media.DateOf("image_01_24122025.jpg", near) == new DateTime(2025, 12, 24), "date written day first");
@@ -52,7 +55,7 @@ namespace Declutr
 
             var st = new Store(Path.Combine(data, "core")); var all = ScanAll(root, st, "Left out");
             Console.WriteLine("      found " + all.Count + ": " + string.Join(", ", all.Select(i => i.Name)));
-            Is(all.Count == 23, "finds every dummy photo and video, and only those");
+            Is(all.Count == 24, "finds every dummy photo and video, and only those");
             Is(!all.Any(i => i.Path.Contains("link to trips") || i.Path.Contains("Swiped to delete") || i.Path.Contains("Left out") || i.Name == "hidden.jpg"), "links, hidden files, the delete folder and left-out folders are skipped");
             Is(Named(all, "Screenshot 2024-05-06.png").Screenshot && all.Count(i => i.Video) == 5, "knows screenshots and videos");
             Is(all.Any(i => i.Name == "deep picture.gif"), "reads very long paths");
@@ -148,6 +151,31 @@ namespace Declutr
             Console.WriteLine("maximised content " + a + " to " + b + ", work area " + SystemParameters.WorkArea + ", scale " + m.M11); return 0;
         }
 
+        static void Browse(MainWindow w, string title, Func<Item, bool> which) { typeof(MainWindow).GetMethod("Browse", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, new object[] { title, which, new Action(w.Home) }); }
+        static int Red(System.Windows.Media.ImageSource s) { var b = s as BitmapSource; if (b == null) return -1; var f = new FormatConvertedBitmap(b, PixelFormats.Bgra32, null, 0); var p = new byte[4]; f.CopyPixels(new Int32Rect(b.PixelWidth / 2, b.PixelHeight - 5, 1, 1), p, 4, 0); return p[2] > 200 ? 0 : p[1] > 200 ? 1 : p[0] > 200 ? 2 : 3; }
+
+        /// <summary>GIFs, the grid of a folder, and what happens when a folder inside another one was swiped first.</summary>
+        static int BrowsePage(string root, string data)
+        {
+            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; string trips = Path.Combine(root, "Trips");
+            var w = new MainWindow(Path.Combine(data, "browse"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Settings.Skip.Add("Left out"); w.Paint(); w.Show();
+            w.Open(trips); Pump(1500); var d = Start(w, i => true, "Trips"); d.Press(Key.Left, false, false); d.Press(Key.Right, false, false); d.Press(Key.Up, false, false); Pump(400); Is(d.Current == null && w.Items().All(i => i.Status != Status.None), "every file in the inner folder has a choice");
+            w.Open(root.ToUpperInvariant()); Pump(1500); Shot(w, "40-home-above"); Is(All<System.Windows.Controls.TextBlock>(w).Any(t => t.Text.Contains("left to swipe") && t.Text.Contains("3 already swiped")), "the start page says what is left and what was swiped before"); d = Start(w, i => true, "Above"); int left = d.Left; bool clean = true; while (d.Current != null) { if (d.Current.Folder.EndsWith("Trips", StringComparison.OrdinalIgnoreCase)) clean = false; d.Press(Key.Right, false, false); } Is(clean && left == w.Items().Count() - 3, "opening the folder above leaves out what was swiped inside, however the path is typed");
+            Is(w.Items().Count(i => i.Status == Status.Bin) == 1 && w.Items().Count(i => i.Status == Status.Later) == 1, "the Bin and Saved for later carry over too"); w.Open(Path.Combine(root, "Phone")); Pump(1200); Is(w.Items().Count() == 5 && w.Items().All(i => i.Status == Status.Keep), "and the other way round");
+            foreach (var i in w.Items()) w.Store.Set(i, Status.None);
+            d = Start(w, i => i.Name == "moving.gif", "Gif"); var seen = new HashSet<int>(); for (int n = 0; n < 30; n++) { Pump(50); seen.Add(Red(d.Showing.Shown)); } Is(seen.IsSupersetOf(new[] { 0, 1, 2 }) && !seen.Contains(3), "a GIF plays by itself, every frame: " + string.Join(",", seen)); Shot(w, "41-gif");
+            d.Press(Key.Space, false, false); Pump(300); int was = Red(d.Showing.Shown); bool still = true; for (int n = 0; n < 12; n++) { Pump(50); if (Red(d.Showing.Shown) != was) still = false; } Is(still, "Space pauses it"); var c = d.Showing; string gif = d.Current.Path; File.Move(gif, gif + ".x"); File.Move(gif + ".x", gif); Is(true, "and the file isn't held");
+            w.Settings.AutoPlay = false; d = Start(w, i => i.Name == "moving.gif", "Gif"); Pump(500); was = Red(d.Showing.Shown); Pump(220); still = Red(d.Showing.Shown) == was; Pump(130); Is(still && Red(d.Showing.Shown) == was, "with starting by themselves off, it stands still"); w.Settings.AutoPlay = true;
+
+            w.Open(root); Pump(1800); foreach (var i in w.Items().Where(i => i.Status == Status.Keep && i.Folder.EndsWith("Burst"))) w.Store.Set(i, Status.None); w.Home(); Pump(200); Press(w, "Folders"); Pump(900); Shot(w, "42-folders"); Press(w, "See all"); Pump(2500); Shot(w, "43-grid");
+            var g = w.Tiles; Is(g != null && g.List.Count == w.Items().Count(i => i.Status != Status.Gone), "a folder opens as a grid with everything in it, " + g.List.Count + " files in " + g.Columns + " columns"); int before = g.Columns; w.Width = 1700; Pump(500); Is(g.Columns > before, "a wider window fits more"); Shot(w, "44-grid-wide"); w.Width = 900; w.Height = 640; Pump(500); Is(g.Columns < before, "a narrow one fewer"); Shot(w, "45-grid-small"); w.Width = 1180; w.Height = 860; Pump(300);
+            var slider = All<System.Windows.Controls.Slider>(w).First(s => s.IsVisible); slider.Value = 380; Pump(1500); Is(g.Columns == 2, "the slider makes them larger"); Shot(w, "46-grid-large"); slider.Value = 90; Pump(1500); Is(g.Columns > 8 && w.Settings.GridSize == 90, "and smaller"); w.Settings.Theme = "dark"; slider.Value = 170; Pump(300);
+            Press(w, "To swipe"); Pump(300); Is(g.List.Count == 10 && g.List.All(i => i.Status == Status.None), "it can show only what is left"); Press(w, "Swiped"); Pump(300); Is(g.List.Count > 10 && g.List.All(i => i.Status != Status.None), "or only what was swiped"); Press(w, "All"); Pump(200); Press(w, "Biggest"); Pump(300); Is(g.List[0].Size == g.List.Max(i => i.Size), "biggest first"); Press(w, "Oldest"); Pump(200);
+            g.Press(Key.Home, false); g.Press(Key.Right, false); g.Press(Key.Down, false); var x = g.List[1 + g.Columns]; Pump(300); Shot(w, "47-chosen"); g.Press(Key.Enter, false); Pump(900); Is(w.LargeKey != null, "Enter opens the chosen one large"); Shot(w, "48-large-photo"); w.LargeKey(Key.Escape); Pump(200);
+            var clip = g.List.First(i => i.Name == "wide clip.mp4"); g.Open(clip); Pump(1800); var card = All<Card>(w).Last(); Is(card.Player != null && card.Player.Position.TotalSeconds > 0.3, "a video plays in the large view"); Shot(w, "49-large-video"); if (clip.Status == Status.Keep) { Press(w, "✓ Keep"); Pump(150); } Press(w, "Bin"); Pump(200); Is(clip.Status == Status.Bin && File.Exists(clip.Path), "and can be binned there"); Press(w, "✓ Bin"); Is(clip.Status == Status.None, "or taken back"); w.LargeKey(Key.Escape); Pump(300);
+            File.Move(clip.Path, clip.Path + ".x"); File.Move(clip.Path + ".x", clip.Path); Is(w.LargeKey == null && card.Player == null, "closing lets go of the video"); w.Paint(); Browse(w, "Everything", i => true); Pump(1500); Shot(w, "50-grid-dark"); Press(w, "Swipe these"); Pump(300); Is(w.Deck != null && w.Tiles == null, "and the rest can be swiped from here"); w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
+        }
+
         static int Shrink(string root, string data)
         {
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; Shrinker.LeastSaving = 1 << 20;
@@ -215,7 +243,7 @@ namespace Declutr
             w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
             }
             Press(w, "Similar photos"); Pump(3000); Shot(w, "25-similar"); Press(w, "Keep the best, bin the rest"); Pump(400); Shot(w, "26-similar-sorted"); var sim = w.Items().Where(i => i.Status == Status.Bin).ToList(); Is(sim.Count == 2 && sim.All(i => i.Size > 1000000 && File.Exists(i.Path)) && w.Items().Count(i => i.Status == Status.Keep) == 1, "similar photos: one is kept, the rest wait in the Bin");
-            typeof(MainWindow).GetMethod("ShowLarge", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, new object[] { w.Items().Where(i => i.Folder.EndsWith("Burst")).ToList(), w.Items().First(i => i.Name == "burst 2.jpg"), new Action(() => { }) }); Pump(900); Shot(w, "27-large"); w.LargeKey(Key.Right); w.LargeKey(Key.Escape); Is(w.LargeKey == null, "a large photo closes again");
+            typeof(MainWindow).GetMethod("ShowLarge", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, new object[] { w.Items().Where(i => i.Folder.EndsWith("Burst")).ToList(), w.Items().First(i => i.Name == "burst 2.jpg"), new Action<Item>(x => { }), false }); Pump(900); Shot(w, "27-large"); w.LargeKey(Key.Right); w.LargeKey(Key.Escape); Is(w.LargeKey == null, "a large photo closes again");
             foreach (var i in w.Items()) if (i.Status != Status.None) w.Store.Set(i, Status.None);
             d = Start(w, i => !i.Folder.EndsWith("Clips"), "Everything else"); Pump(1200); Shot(w, "4-photo");
             d.Press(Key.M, false, false); Is(!new Settings(Path.Combine(data, "ui")).Muted, "turning sound on is remembered"); d.Press(Key.M, false, false); Is(new Settings(Path.Combine(data, "ui")).Muted, "and so is turning it off");

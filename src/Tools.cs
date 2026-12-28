@@ -68,7 +68,7 @@ namespace Declutr
                     var i = i0; bool gone = i.Status == Status.Gone, binned = i.Status == Status.Bin;
                     var pic = Pic(i, 172, 172, 14, 512); pic.Opacity = binned || gone ? 0.35 : 1;
                     if (i == g[0]) pic.Child = new Border { Background = Look.Yellow, CornerRadius = new CornerRadius(10), Padding = new Thickness(9, 2, 9, 3), Margin = new Thickness(8), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Child = Look.T("Best", 13, Look.Ink, true) };
-                    var open = Look.Btn(pic, Brushes.Transparent, () => ShowLarge(g, i, () => { fill(); changed(); }), 16, new Thickness(0), true, i.Path);
+                    var open = Look.Btn(pic, Brushes.Transparent, () => ShowLarge(g, i, x => { fill(); changed(); }), 16, new Thickness(0), true, i.Path);
                     var pill = Look.Btn(Look.T(gone ? "Gone" : binned ? "In the Bin" : "Stays", 13, Look.Ink, true), binned || gone ? Look.Pink : Look.Green, () => { Store.Set(i, binned ? Status.None : Status.Bin); fill(); changed(); }, 14, new Thickness(12, 3, 12, 3)); pill.IsEnabled = !gone; pill.Width = 110;
                     var size = Look.T(Say.Bytes(i.Size), 13, Look.Soft); size.VerticalAlignment = VerticalAlignment.Center;
                     row.Children.Add(Look.Gap(Look.Col(open, Look.Gap(Look.Row(pill, Look.Gap(size, 8)), 0, 6)), 0, 0, 12, 12));
@@ -78,21 +78,39 @@ namespace Declutr
         }
 
         public Action<Key> LargeKey;
-        /// <summary>One photo over the whole window. The arrows go through its group.</summary>
-        void ShowLarge(List<Item> g, Item at, Action then)
+        /// <summary>One photo or video over the whole window. The arrows go through its group. "then" gets the one it was closed on.</summary>
+        void ShowLarge(List<Item> g, Item at, Action<Item> then, bool browsing = false)
         {
-            int n = g.IndexOf(at); Action show = null; Action done = () => { LargeKey = null; CloseAsk(); then(); };
+            int n = g.IndexOf(at); Card card = null; bool playing = Settings.AutoPlay; Action show = null, words = null; var line = Look.T("", 14, Look.Soft); line.HorizontalAlignment = HorizontalAlignment.Center; var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
+            var stage = new Grid { Background = Brushes.Transparent }; Action done = () => { if (card != null) card.Close(); LargeKey = null; CloseAsk(); then(g[n]); };
+            Func<string, Brush, Brush, Action, Button> button = (s, back, ink, go) => Look.Btn(Look.T(s, 14, ink, true), back, go, 20, null, false);
+            var box = new Grid { Background = Look.Back }; box.RowDefinitions.Add(new RowDefinition()); box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); box.Children.Add(Look.Gap(stage, 24, 20, 24, 8)); box.Children.Add(Look.At(Look.Gap(Look.Col(line, Look.Gap(row, 0, 10)), 0, 0, 0, 20), 1));
+            stage.SizeChanged += (s, e) => { if (card != null) card.Fit(e.NewSize); }; stage.MouseLeftButtonUp += (s, e) => { if (card != null && card.Moves) LargeKey(Key.Space); }; box.Unloaded += (s, e) => { if (card != null) card.Close(); };
+            words = () =>
+            {
+                var i = g[n]; line.Text = (n + 1).ToString("N0") + " of " + g.Count.ToString("N0") + (n == 0 && !browsing ? ", the best one" : "") + "   ·   " + i.Name + "   ·   " + Say.Bytes(i.Size); row.Children.Clear(); row.Children.Add(button("← Previous", Look.Panel, Look.Text, () => LargeKey(Key.Left)));
+                if (browsing) foreach (var c0 in new[] { Status.Bin, Status.Later, Status.Keep })
+                {
+                    var c = c0; bool on = i.Status == c; string s = c == Status.Bin ? "Bin" : c == Status.Later ? "Later" : "Keep"; var colour = c == Status.Bin ? Look.Pink : c == Status.Later ? Look.Lilac : Look.Green;
+                    var b = button(on ? "✓ " + s : s, on ? colour : Look.Panel, on ? Look.Ink : Look.Text, () => { if (i.Status != Status.Gone && !i.Missing) Store.Set(i, i.Status == c ? Status.None : c); words(); }); b.ToolTip = on ? "Click again to undo" : null; row.Children.Add(Look.Gap(b, 8));
+                }
+                else { bool binned = i.Status == Status.Bin; row.Children.Add(Look.Gap(button(binned ? "In the Bin. Take back" : "Put in the Bin", binned ? Look.Green : Look.Pink, Look.Ink, () => { if (i.Status != Status.Gone) Store.Set(i, binned ? Status.None : Status.Bin); words(); }), 8)); }
+                if (browsing) row.Children.Add(Look.Gap(button("Open", Look.Panel, Look.Text, () => { if (card != null) card.Pause(true); playing = false; try { if (File.Exists(i.Path)) System.Diagnostics.Process.Start(i.Path); } catch (Win32Exception) { Toast("No app on this PC opens this kind of file."); } }), 8));
+                row.Children.Add(Look.Gap(button("Next →", Look.Panel, Look.Text, () => LargeKey(Key.Right)), 8)); row.Children.Add(Look.Gap(button("Close (Esc)", Look.Panel, Look.Text, done), 8));
+            };
             show = () =>
             {
-                var i = g[n]; bool binned = i.Status == Status.Bin; over.Children.Clear(); over.Tag = "large"; page.IsEnabled = false;
-                var box = new Grid { Background = Look.Back }; box.RowDefinitions.Add(new RowDefinition()); box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                var img = new Image { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(24, 20, 24, 8) }; bool on = true; img.Unloaded += (s, e) => on = false; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); Pics.Get(i, Pictures.Card, p => img.Source = p, () => on); box.Children.Add(img);
-                var words = Look.T((n + 1) + " of " + g.Count + (n == 0 ? ", the best one" : "") + "   ·   " + i.Name + "   ·   " + Say.Bytes(i.Size), 14, Look.Soft); words.HorizontalAlignment = HorizontalAlignment.Center;
-                var flip = Look.Btn(Look.T(binned ? "In the Bin. Take back" : "Put in the Bin", 14, Look.Ink, true), binned ? Look.Green : Look.Pink, () => { if (i.Status != Status.Gone) Store.Set(i, binned ? Status.None : Status.Bin); show(); }, 20, null, false);
-                var row = Look.Row(Look.Btn(Look.T("← Previous", 14, Look.Text, true), Look.Panel, () => LargeKey(Key.Left), 20, null, false), Look.Gap(flip, 10, 0, 10), Look.Btn(Look.T("Next →", 14, Look.Text, true), Look.Panel, () => LargeKey(Key.Right), 20, null, false), Look.Gap(Look.Btn(Look.T("Close (Esc)", 14, Look.Text, true), Look.Panel, done, 20, null, false), 10)); row.HorizontalAlignment = HorizontalAlignment.Center;
-                box.Children.Add(Look.At(Look.Gap(Look.Col(words, Look.Gap(row, 0, 10)), 0, 0, 0, 20), 1)); over.Children.Add(box);
+                if (card != null) { card.Close(); stage.Children.Clear(); } bool on = true; var c = card = new Card(g[n], Pics, () => on); c.Unloaded += (s, e) => on = false; c.Fit(new Size(stage.ActualWidth, stage.ActualHeight)); stage.Children.Add(c); words();
+                if (c.Moves && !g[n].Missing) { playing = Settings.AutoPlay; c.Play(Settings.Muted, playing); }
             };
-            LargeKey = k => { if (k == Key.Escape || k == Key.Enter || k == Key.Space) done(); else if (k == Key.Left) { n = (n + g.Count - 1) % g.Count; show(); } else if (k == Key.Right) { n = (n + 1) % g.Count; show(); } }; show();
+            over.Children.Clear(); over.Tag = "large"; page.IsEnabled = false; over.Children.Add(box); over.UpdateLayout();
+            LargeKey = k =>
+            {
+                if (k == Key.Space && card != null && card.Moves) { playing = !playing; card.Pause(!playing); }
+                else if (k == Key.Escape || k == Key.Enter || k == Key.Space) done();
+                else if (k == Key.Left) { n = (n + g.Count - 1) % g.Count; show(); } else if (k == Key.Right) { n = (n + 1) % g.Count; show(); }
+                else if (k == Settings.Keys[Act.Mute] && card != null && card.Player != null) { Settings.Muted = !Settings.Muted; Settings.Save(); card.Player.Muted = Settings.Muted; }
+            }; show();
         }
 
         // ----- shrinking videos -----
