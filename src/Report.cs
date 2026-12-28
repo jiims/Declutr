@@ -70,17 +70,17 @@ namespace Declutr
         }
     }
 
-    class Part { public string Name; public Brush Color; public Func<Tally, long> Of; }
+    class Part { public string Name; public Brush Color; public Func<Tally, long> Of; public bool Down; }
 
-    /// <summary>Upright columns, stacked when there is more than one part. Point at a column to read its numbers.</summary>
+    /// <summary>Upright columns, stacked when there is more than one part. Parts that go down hang from a zero line in the middle. Point at a column to read its numbers.</summary>
     class Columns : FrameworkElement
     {
-        readonly List<Slot> slots; readonly Part[] parts; readonly Func<long, string> say; readonly bool bytes; int over = -1; readonly ToolTip tip;
+        readonly List<Slot> slots; readonly Part[] parts; readonly Func<long, string> say; readonly bool bytes, split; int over = -1; readonly ToolTip tip;
         const double Left = 62, Bottom = 24, Top = 10;
 
         public Columns(List<Slot> slots, Part[] parts, Func<long, string> say, bool bytes)
         {
-            this.slots = slots; this.parts = parts; this.say = say; this.bytes = bytes; Height = 220;
+            this.slots = slots; this.parts = parts; this.say = say; this.bytes = bytes; split = parts.Any(p => p.Down); Height = split ? 280 : 220;
             tip = Report.Tip(this);
             MouseMove += (s, e) => { int n = (int)((e.GetPosition(this).X - Left) / Band()); Point(n >= 0 && n < slots.Count ? n : -1); };
             MouseLeave += (s, e) => Point(-1);
@@ -110,27 +110,34 @@ namespace Declutr
         protected override void OnRender(DrawingContext d)
         {
             double w = ActualWidth, h = ActualHeight - Bottom, band = Band(); d.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, w, ActualHeight));
-            double most = slots.Max(s => parts.Sum(p => (double)p.Of(s.T))), step = Step(most, bytes), top = Math.Max(step, Math.Ceiling(most / step) * step); Func<double, double> y = v => h - v / top * (h - Top);
-            for (double v = 0; v <= top + step / 2; v += step)
-            {
-                double at = Math.Round(y(v)) + 0.5; d.DrawLine(new Pen(Look.Hair, 1), new Point(Left, at), new Point(w, at));
-                var t = Report.Words(Axis(v, bytes), 12, this); d.DrawText(t, new Point(Left - 10 - t.Width, at - t.Height / 2));
-            }
+            Func<Slot, bool, double> sum = (s, down) => parts.Where(p => p.Down == down).Sum(p => (double)p.Of(s.T));
+            double most = slots.Max(s => Math.Max(sum(s, false), sum(s, true))), step = Step(split ? most * 2 : most, bytes), top = Math.Max(step, Math.Ceiling(most / step) * step), low = split ? -top : 0; Func<double, double> y = v => h - (v - low) / (top - low) * (h - Top);
             if (over >= 0) d.DrawRectangle(Look.Hair, null, new Rect(Left + band * over, Top, band, h - Top));
+            for (double v = low; v <= top + step / 2; v += step)
+            {
+                double at = Math.Round(y(v)) + 0.5; d.DrawLine(new Pen(split && Math.Abs(v) < step / 2 ? Look.Soft : Look.Hair, 1), new Point(Left, at), new Point(w, at));
+                var t = Report.Words(Axis(Math.Abs(v), bytes), 12, this); d.DrawText(t, new Point(Left - 10 - t.Width, at - t.Height / 2));
+            }
             double bar = Math.Max(1, Math.Min(24, band * 0.7)), lastEnd = double.MinValue;
             for (int n = 0; n < slots.Count; n++)
             {
-                double x = Left + band * n + (band - bar) / 2, sum = 0; var shown = parts.Where(p => p.Of(slots[n].T) > 0).ToList();
-                for (int k = 0; k < shown.Count; k++)
+                double x = Left + band * n + (band - bar) / 2;
+                foreach (bool down in new[] { false, true })
                 {
-                    double v = shown[k].Of(slots[n].T), lo = y(sum), hi = y(sum + v); sum += v; if (k > 0) lo -= 2; double tall = Math.Max(1, lo - hi), r = k == shown.Count - 1 ? Math.Min(4, Math.Min(tall, bar / 2)) : 0;
-                    var g = new StreamGeometry(); using (var c = g.Open())
+                    var shown = parts.Where(p => p.Down == down && p.Of(slots[n].T) > 0).ToList(); double done = 0, way = down ? 1 : -1;
+                    for (int k = 0; k < shown.Count; k++)
                     {
-                        double a = lo - tall; c.BeginFigure(new Point(x, lo), true, true); c.LineTo(new Point(x, a + r), false, false);
-                        if (r > 0) c.ArcTo(new Point(x + r, a), new Size(r, r), 0, false, SweepDirection.Clockwise, false, false);
-                        c.LineTo(new Point(x + bar - r, a), false, false); if (r > 0) c.ArcTo(new Point(x + bar, a + r), new Size(r, r), 0, false, SweepDirection.Clockwise, false, false); c.LineTo(new Point(x + bar, lo), false, false);
+                        // from the zero line outwards, with only the far end rounded
+                        double v = shown[k].Of(slots[n].T), from = y(-way * done), to = y(-way * (done + v)); done += v; if (k > 0) from += way * 2; else if (split) from += down ? 2 : -1;
+                        double tall = Math.Max(1, (to - from) * way), r = k == shown.Count - 1 ? Math.Min(4, Math.Min(tall, bar / 2)) : 0, a = from + way * tall; var turn = down ? SweepDirection.Counterclockwise : SweepDirection.Clockwise;
+                        var g = new StreamGeometry(); using (var c = g.Open())
+                        {
+                            c.BeginFigure(new Point(x, from), true, true); c.LineTo(new Point(x, a - way * r), false, false);
+                            if (r > 0) c.ArcTo(new Point(x + r, a), new Size(r, r), 0, false, turn, false, false);
+                            c.LineTo(new Point(x + bar - r, a), false, false); if (r > 0) c.ArcTo(new Point(x + bar, a - way * r), new Size(r, r), 0, false, turn, false, false); c.LineTo(new Point(x + bar, from), false, false);
+                        }
+                        d.DrawGeometry(shown[k].Color, null, g);
                     }
-                    d.DrawGeometry(shown[k].Color, null, g);
                 }
                 var t = Report.Words(slots[n].Short, 12, this); double l = Left + band * (n + 0.5) - t.Width / 2;
                 if (l >= lastEnd + 12 && l + t.Width <= w + 2) { d.DrawText(t, new Point(l, h + 6)); lastEnd = l + t.Width; }
@@ -169,10 +176,10 @@ namespace Declutr
             body.Children.Add(g);
             if (a.Swipes == 0 && a.ClearedBytes == 0) { body.Children.Add(Box("Nothing to show yet", "Swipe a few files, or choose a longer time.", null)); return; }
 
-            Part bin = new Part { Name = "Binned", Color = Look.MarkBin, Of = t => t.Binned }, moved = new Part { Name = "Moved", Color = Look.MarkMove, Of = t => t.Filed }, later = new Part { Name = "Saved for later", Color = Look.MarkLater, Of = t => t.Later }, keep = new Part { Name = "Kept", Color = Look.MarkKeep, Of = t => t.Kept };
-            var three = new[] { bin, moved, later, keep }; Func<long, string> n0 = v => v.ToString("N0");
-            var legend = new WrapPanel(); foreach (var x in three) legend.Children.Add(Look.Gap(Look.Row(new Border { Width = 11, Height = 11, CornerRadius = new CornerRadius(3), Background = x.Color, VerticalAlignment = VerticalAlignment.Center }, Look.Gap(Look.T(x.Name, 13, Look.Soft), 6)), 0, 0, 16, 8));
-            body.Children.Add(Box("What you swiped", null, Look.Col(legend, new Columns(s.Slots, three, n0, false))));
+            Part bin = new Part { Name = "Binned", Color = Look.MarkBin, Of = t => t.Binned, Down = true }, moved = new Part { Name = "Moved", Color = Look.MarkMove, Of = t => t.Filed }, later = new Part { Name = "Saved for later", Color = Look.MarkLater, Of = t => t.Later }, keep = new Part { Name = "Kept", Color = Look.MarkKeep, Of = t => t.Kept };
+            var three = new[] { bin, moved, later, keep }; var swiped = new[] { bin, keep, later, moved }; Func<long, string> n0 = v => v.ToString("N0");
+            var legend = new WrapPanel(); foreach (var x in swiped) legend.Children.Add(Look.Gap(Look.Row(new Border { Width = 11, Height = 11, CornerRadius = new CornerRadius(3), Background = x.Color, VerticalAlignment = VerticalAlignment.Center }, Look.Gap(Look.T(x.Name, 13, Look.Soft), 6)), 0, 0, 16, 8));
+            body.Children.Add(Box("What you swiped", "Binned goes down from the middle, everything else goes up.", Look.Col(legend, new Columns(s.Slots, swiped, n0, false))));
             body.Children.Add(Box("Space cleared", "Files sent to the Windows Recycle Bin, and what shrinking videos saved.", new Columns(s.Slots, new[] { new Part { Name = "Cleared", Color = Look.MarkOne, Of = t => t.ClearedBytes } }, Say.Bytes, true)));
             var two = Cells(2); body.Children.Add(two);
             two.Children.Add(Look.At(Box("Time of day", "When you swipe.", new Columns(s.Hours, new[] { new Part { Name = "Swiped", Color = Look.MarkOne, Of = t => t.Swipes } }, v => Say.Count((int)v, "swipe", "swipes"), false)), 0, 0));
