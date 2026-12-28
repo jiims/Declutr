@@ -48,7 +48,8 @@ namespace Declutr
         }
 
         // ----- updates -----
-        bool asking;
+        readonly List<Action<Found>> waiting = new List<Action<Found>>();      // who wants the answer of the check that is running
+        bool searching; string found;
         public void StartUpdates(Updater u)
         {
             Updater = u;
@@ -57,15 +58,15 @@ namespace Declutr
         }
         void Check(Action<Found> then)
         {
-            if (asking || Updater == null) return; asking = true;
-            var t = new Thread(() => { Found f = Updater.Run(); Dispatcher.BeginInvoke(new Action(() => { asking = false; if (f == Found.Installed && refresh != null) refresh(); then(f); })); });
+            if (Updater == null) return; waiting.Add(then); if (waiting.Count > 1) return;
+            var t = new Thread(() => { Found f = Updater.Run(); Dispatcher.BeginInvoke(new Action(() => { var all = waiting.ToArray(); waiting.Clear(); if (f == Found.Installed && refresh != null) refresh(); foreach (var a in all) a(f); if (settingsBody != null) ShowSettingsBody(); })); });
             t.IsBackground = true; t.Start();
         }
-        void CheckNow()
+        void Search()
         {
-            Toast("Asking GitHub…");
-            Check(f => Toast(Updater.NewVersion != null ? "Version " + Updater.NewVersion + " is ready. Restart " + App.Name + " to use it." : f == Found.Nothing ? "You have the newest version." : f == Found.NoAnswer ? "GitHub didn't answer, or there is no version to download yet."
-                : f == Found.NotGenuine ? "The new version couldn't be checked, so it wasn't installed." : "There is a new version, but this folder can't be changed. Download it from GitHub."));
+            if (searching || Updater == null) return; searching = true; ShowSettingsBody();
+            Check(f => { searching = false; found = f == Found.Nothing ? "You have the newest version, " + App.Version + "." : f == Found.NoAnswer ? "GitHub didn't answer. Check the internet connection and try again."
+                : f == Found.NotGenuine ? "The new version couldn't be checked, so it wasn't installed." : f == Found.CantReplace ? "There is a new version, but this folder can't be changed. Download it from GitHub." : null; });
         }
 
         public void Paint() { Look.Use(Settings.Theme); Background = Look.Back; Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ThinScroll(); PaintBar(); }
@@ -436,7 +437,10 @@ namespace Declutr
         void ShowSettingsBody()
         {
             settingsBody.Children.Clear(); var names = new Dictionary<Act, string> { { Act.Bin, "Bin" }, { Act.Keep, "Keep" }, { Act.Later, "Save for later" }, { Act.Undo, "Undo (Ctrl+Z always works too)" }, { Act.Play, "Play or pause a video" }, { Act.Mute, "Sound on or off" }, { Act.Open, "Open in another app" }, { Act.Show, "Show in its folder" }, { Act.Move, "Move to your folder (with Shift: choose another folder first)" } };
-            settingsBody.Children.Add(Look.Gap(Look.T("Keys", 18, Look.Text, true), 4, 0, 0, 8));
+            settingsBody.Children.Add(Look.Gap(Look.T("Updates", 18, Look.Text, true), 4, 0, 0, 8)); string ready = Updater == null ? null : Updater.NewVersion;
+            Line(searching ? "Asking GitHub…" : ready != null ? "Version " + ready + " is ready." : found ?? "You have version " + App.Version + ".", ready != null ? Look.Btn(Look.T("Restart to update", 14, Look.Ink, true), Look.Yellow, () => { Restart = true; Close(); }) : Look.Btn(Look.T(searching ? "Searching…" : "Search for updates", 14, Look.OnStrong, true), Look.Strong, Search));
+            Line("Update by itself (asks GitHub when the app opens)", Switch(Settings.Updates, v => Settings.Updates = v));
+            settingsBody.Children.Add(Look.Gap(Look.T("Keys", 18, Look.Text, true), 4, 20, 0, 8));
             foreach (var n0 in names)
             {
                 var n = n0; bool now = listening == n.Key;
@@ -446,9 +450,13 @@ namespace Declutr
             settingsBody.Children.Add(Look.Gap(Look.T("Where the Move key sends files", 18, Look.Text, true), 4, 0, 0, 8)); Line(Settings.MoveTo == "" ? "Asks the first time" : Settings.MoveTo, Look.Quiet("Choose", () => { if (MoveFolder(true) != null) ShowSettingsBody(); }));
             settingsBody.Children.Add(Look.Gap(Look.T("Playing and looks", 18, Look.Text, true), 4, 20, 0, 8));
             Line("Videos start by themselves", Switch(Settings.AutoPlay, v => Settings.AutoPlay = v)); Line("Sound in videos", Switch(!Settings.Muted, v => Settings.Muted = !v));
-            Line("Colours", Look.Quiet(Settings.Theme == "dark" ? "Dark" : Settings.Theme == "light" ? "Light" : "Same as Windows", () => { Settings.Theme = Settings.Theme == "system" ? "light" : Settings.Theme == "light" ? "dark" : "system"; Settings.Save(); Paint(); ShowSettings(true); }));
-            settingsBody.Children.Add(Look.Gap(Look.T("Updates", 18, Look.Text, true), 4, 20, 0, 8));
-            Line("Update by itself (asks GitHub when the app opens)", Switch(Settings.Updates, v => Settings.Updates = v)); Line("Version " + App.Version, Look.Quiet("Check now", CheckNow));
+            var looks = new StackPanel { Orientation = Orientation.Horizontal };
+            foreach (var l0 in new[] { new[] { "light", "Light" }, new[] { "dark", "Dark" }, new[] { "system", "Same as Windows" } })
+            {
+                var l = l0; bool on = Settings.Theme == l[0]; var b = Look.Btn(Look.T(l[1], 14, on ? Look.OnStrong : Look.Text, true), on ? Look.Strong : Look.Back, () => { if (Settings.Theme == l[0]) return; Settings.Theme = l[0]; Settings.Save(); Paint(); ShowSettings(true); }, 20, null, true, on ? l[1] + ", chosen" : l[1]);
+                looks.Children.Add(Look.Gap(b, looks.Children.Count == 0 ? 0 : 6, 0, 0, 0));
+            }
+            Line("Colours", looks);
             settingsBody.Children.Add(Look.Gap(Look.T("Folders to leave out", 18, Look.Text, true), 4, 20, 0, 8));
             foreach (string s0 in Settings.Skip) { string s = s0; Line(s, Look.Quiet("Remove", () => { Settings.Skip.Remove(s); Settings.Save(); Again(); })); }
             var add = Look.Quiet("Add a folder", () => { string f = FolderPicker.Ask(this, Scan.Root); if (f != null && !Settings.Skip.Contains(f)) { Settings.Skip.Add(f); Settings.Save(); Again(); } }); add.HorizontalAlignment = HorizontalAlignment.Left; settingsBody.Children.Add(add);

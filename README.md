@@ -21,7 +21,7 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 - Saved for later, undo for every swipe, and choices that are remembered when you come back
 - Videos play right on the card
 - Stats: charts and numbers for what you binned, kept and cleared, by day, month, time of day, kind and folder, and a CSV file for a spreadsheet
-- Light and dark
+- Light, dark or the same as Windows
 
 | Key | Does | |
 |---|---|---|
@@ -46,7 +46,7 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 
 ## Updates
 
-When it opens, Declutr asks GitHub whether there is a new version, downloads it, and uses it the next time you open it. That is the only time it goes online, and you can turn it off in Settings. Your choices and settings stay as they are.
+When it opens, Declutr asks GitHub whether there is a new version, downloads it, and uses it the next time you open it. That is the only time it goes online, apart from the **Search for updates** button in Settings, and you can turn it off there. Your choices and settings stay as they are.
 
 Every update is signed with a key that isn't on GitHub, and Declutr refuses one that isn't genuine. The version before it stays in the `data` folder.
 

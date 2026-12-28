@@ -247,14 +247,29 @@ namespace Declutr
             Is(Recycle.MoveToPile(locked, root) == Fate.Moved && File.Exists(Path.Combine(root, Scanner.PileName, "Broken", "broken.jpg")), "moving to a folder keeps the subfolder");
             w.Home(); Pump(1200); Shot(w, "11-home-dark"); Press(w, "Months"); Pump(700); Shot(w, "12-months"); w.Home(); Pump(200); Press(w, "Folders"); Pump(700); Shot(w, "13-folders");
             w.Home(); Pump(200); Press(w, "Exact copies"); Pump(1500); Shot(w, "14-copies"); w.Listen(Act.Bin); Pump(300); Shot(w, "15-settings");
-            w.ShowSettings(); Pump(200); w.SettingsView.ScrollToVerticalOffset(260); Pump(100); double at = w.SettingsView.VerticalOffset; Shot(w, "19-settings-down"); Press(w, "Dark"); Pump(200); Is(at > 200 && w.SettingsView.VerticalOffset == at && w.Settings.Theme == "system", "Settings stays where it was scrolled to when the colours change"); Press(w, "Same as Windows"); Pump(200); Is(w.SettingsView.VerticalOffset == at && !Look.Dark, "twice"); Shot(w, "19-settings-light"); Press(w, "On"); Pump(100); Is(w.SettingsView.VerticalOffset == at, "and when something is switched"); Press(w, "Off"); Pump(100); Press(w, "Light"); Pump(200);
+            w.ShowSettings(); Pump(200); w.SettingsView.ScrollToVerticalOffset(520); Pump(100); double at = w.SettingsView.VerticalOffset; Shot(w, "19-settings-down"); Press(w, "Same as Windows"); Pump(200); Is(at > 200 && w.SettingsView.VerticalOffset == at && w.Settings.Theme == "system", "Settings stays where it was scrolled to when the colours change"); Press(w, "Light"); Pump(200); Is(w.SettingsView.VerticalOffset == at && !Look.Dark && w.Settings.Theme == "light", "one press picks a colour, whichever was chosen"); Shot(w, "19-settings-light"); Press(w, "On"); Pump(100); Is(w.SettingsView.VerticalOffset == at, "and when something is switched"); Press(w, "Off"); Pump(100); Press(w, "Dark"); Pump(200); Is(Look.Dark && new Settings(Path.Combine(data, "ui")).Theme == "dark", "and it is remembered");
+            Is(Asks(w, data, () => { throw new System.Net.WebException("offline"); }).StartsWith("GitHub didn't answer"), "searching without internet says so"); Shot(w, "20-search-offline");
+            Is(Asks(w, data, () => "version=" + App.Version + "\nsha256=0\nsignature=0") == "You have the newest version, " + App.Version + ".", "searching says when there is nothing new"); Shot(w, "21-search-nothing");
             string fake = Path.Combine(data, "app", "Declutr.exe"); Directory.CreateDirectory(Path.GetDirectoryName(fake)); File.WriteAllText(fake, "old"); w.Home(); Pump(200); w.Settings.LastVersion = "0.1";
             var k = new System.Security.Cryptography.RSACryptoServiceProvider(2048); byte[] app = { 1, 2, 3 }; string sha = BitConverter.ToString(new System.Security.Cryptography.SHA256Cng().ComputeHash(app)).Replace("-", "").ToLowerInvariant();
             string note = "version=99.0\nsha256=" + sha + "\nsignature=" + Convert.ToBase64String(k.SignData(System.Text.Encoding.UTF8.GetBytes("Declutr update\n99.0\n" + sha), System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1));
             w.StartUpdates(new Updater(fake, data, App.Version, k.ToXmlString(false), (u, n) => u.EndsWith("update.txt") ? System.Text.Encoding.UTF8.GetBytes(note) : app)); Pump(900); Shot(w, "17-update");
-            Is(File.ReadAllBytes(fake).Length == 3 && w.Settings.LastVersion == App.Version, "an update goes in by itself while the app is open"); w.ShowSettings(); Pump(300); Shot(w, "18-settings");
+            Is(File.ReadAllBytes(fake).Length == 3 && w.Settings.LastVersion == App.Version, "an update goes in by itself while the app is open"); w.ShowSettings(); Pump(300); Shot(w, "18-settings"); Is(Says(w, "Version 99.0 is ready.") && Says(w, "Restart to update"), "Settings offers the new version too");
             var tot = w.Store.Since(DateTime.MinValue); w.Home(); Pump(200); Press(w, "Stats"); Pump(400); Shot(w, "16-stats"); Is(tot.Cleared == bin.Count(i => i.Status == Status.Gone) && tot.ClearedBytes == bin.Where(i => i.Status == Status.Gone).Sum(i => i.Size), "stats match what was really sent to the Recycle Bin");
             w.Home(); Pump(200); Press(w, "Restart to update"); Is(w.Restart, "the update button closes the app and asks for a restart"); Pump(200); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
+        }
+
+        /// <summary>Presses the search button while the check from opening is still busy, and returns what Settings says at the end.</summary>
+        static string Asks(MainWindow w, string data, Func<string> note)
+        {
+            string exe = Path.Combine(data, "ask.exe"); File.WriteAllText(exe, "old"); w.Settings.Updates = true; w.StartUpdates(new Updater(exe, data, App.Version, "", (u, n) => { System.Threading.Thread.Sleep(400); return System.Text.Encoding.UTF8.GetBytes(note()); }));
+            w.ShowSettings(); Pump(100); Press(w, "Search for updates"); Pump(50); Is(Says(w, "Searching…") && Says(w, "Asking GitHub…"), "the search button shows that it is busy"); Pump(900); Is(Says(w, "Search for updates"), "and can be pressed again");
+            return All<System.Windows.Controls.TextBlock>(w).Select(t => t.Text).First(t => t.StartsWith("GitHub") || t.StartsWith("You have"));
+        }
+        static bool Says(MainWindow w, string s) { return All<System.Windows.Controls.TextBlock>(w).Any(t => t.Text == s); }
+        static IEnumerable<T> All<T>(DependencyObject o) where T : DependencyObject
+        {
+            for (int n = 0; n < System.Windows.Media.VisualTreeHelper.GetChildrenCount(o); n++) { var c = System.Windows.Media.VisualTreeHelper.GetChild(o, n); if (c is T) yield return (T)c; foreach (var x in All<T>(c)) yield return x; }
         }
 
         static Deck Start(MainWindow w, Func<Item, bool> which, string title)

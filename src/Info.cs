@@ -11,6 +11,6 @@ namespace Declutr
     {
         // The name on every screen. To rename the app, change it here and in build.bat.
         public const string Name = "Declutr";
-        public const string Version = "0.3";
+        public const string Version = "0.4";
     }
 }
