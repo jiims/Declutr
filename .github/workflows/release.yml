@@ -1,0 +1,15 @@
+# Puts a version that tools\release.ps1 built and signed on the Releases page. The signing key is never on GitHub.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: git clone -q --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
+      - run: gh release create "$GITHUB_REF_NAME" release/Declutr.exe release/update.txt --verify-tag --title "Declutr ${GITHUB_REF_NAME#v}" --notes-file release/notes.md

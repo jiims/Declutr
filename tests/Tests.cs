@@ -76,12 +76,34 @@ namespace Declutr
             Is(ever.Binned == 4 && ever.Kept == 1 && ever.Later == 0 && ever.Swipes == 5, "stats leave out undone swipes and count a changed one once");
             Is(ever.Cleared == 2 && ever.ClearedBytes == 1060 && week.Cleared == 1 && week.ClearedBytes == 60, "space cleared adds up, by period, without files only moved to a folder");
             Is(wn == 1 && wb == 30 && ss.Streak() == 2, "what still waits in the Bin, and the days in a row"); ss.Dispose();
+            Updates(Path.Combine(data, "update"));
             var set = new Settings(Path.Combine(data, "core")); set.SetKey(Act.Keep, Key.Left);
             Is(set.Keys[Act.Keep] == Key.Left && set.Keys[Act.Bin] == Key.Right && set.Mirrored, "taking another action's key swaps them, and dragging turns round");
             Is(!set.SetKey(Act.Bin, Key.Escape), "Escape can't be taken"); set.SetKey(Act.Keep, Key.K); set.Save();
             Is(new Settings(Path.Combine(data, "core")).Keys[Act.Keep] == Key.K, "keys are saved");
 
             Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
+        }
+
+        static void Updates(string dir)
+        {
+            string exe = Path.Combine(dir, "Declutr.exe"), dd = Path.Combine(dir, "data"); Directory.CreateDirectory(dd); File.WriteAllText(Path.Combine(dd, "choices.log"), "mine"); File.WriteAllText(exe, "old");
+            var mine = new System.Security.Cryptography.RSACryptoServiceProvider(2048); var thief = new System.Security.Cryptography.RSACryptoServiceProvider(2048); byte[] app = System.Text.Encoding.UTF8.GetBytes("new app");
+            Func<string, System.Security.Cryptography.RSACryptoServiceProvider, string> note = (v, k) =>
+            {
+                string sha = BitConverter.ToString(new System.Security.Cryptography.SHA256Cng().ComputeHash(app)).Replace("-", "").ToLowerInvariant();
+                return "version=" + v + "\nsha256=" + sha + "\nsignature=" + Convert.ToBase64String(k.SignData(System.Text.Encoding.UTF8.GetBytes("Declutr update\n" + v + "\n" + sha), System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1)) + "\n";
+            };
+            Func<string, byte[], string, Updater> make = (text, file, have) => new Updater(exe, dd, have, mine.ToXmlString(false), (url, most) => url.EndsWith("update.txt") ? System.Text.Encoding.UTF8.GetBytes(text) : file);
+            Is(make(note("0.3", thief), app, "0.2").Run() == Found.NotGenuine, "an update signed by someone else is refused");
+            Is(make(note("0.3", mine).Replace("version=0.3", "version=0.9"), app, "0.4").Run() == Found.NotGenuine, "an old version dressed up as a new one is refused");
+            Is(make(note("0.3", mine), new byte[] { 1, 2 }, "0.2").Run() == Found.NotGenuine, "a changed or half-downloaded file is refused");
+            Is(make("<html>sign in to the wifi</html>", app, "0.2").Run() == Found.NotGenuine, "a page that is no update is refused");
+            Is(make(note("0.3", mine), app, "0.3").Run() == Found.Nothing && make(note("0.9", mine), app, "0.10").Run() == Found.Nothing, "the same or an older version is left alone");
+            Is(new Updater(exe, dd, "0.2", mine.ToXmlString(false), (u, n) => { throw new System.Net.WebException("offline"); }).Run() == Found.NoAnswer && File.ReadAllText(exe) == "old", "no internet is no problem, and the app is untouched so far");
+            using (new FileStream(exe, FileMode.Open, FileAccess.Read, FileShare.Read)) Is(make(note("0.3", mine), app, "0.2").Run() == Found.CantReplace && File.ReadAllText(exe) == "old", "when the app can't be replaced, the old one stays");
+            var up = make(note("0.3", mine), app, "0.2"); Is(up.Run() == Found.Installed && up.NewVersion == "0.3" && File.ReadAllText(exe) == "new app" && File.ReadAllText(Path.Combine(dd, "previous version.exe")) == "old", "a genuine update goes in, and the old app is kept");
+            Is(up.Run() == Found.Nothing && File.ReadAllText(Path.Combine(dd, "choices.log")) == "mine" && !File.Exists(exe + ".new"), "it goes in once, and choices are untouched");
         }
 
         static int Screens(string root, string data, bool videos)
@@ -133,8 +155,13 @@ namespace Declutr
             Is(Recycle.MoveToPile(locked, root) == Fate.Moved && File.Exists(Path.Combine(root, Scanner.PileName, "Broken", "broken.jpg")), "moving to a folder keeps the subfolder");
             w.Home(); Pump(1200); Shot(w, "11-home-dark"); Press(w, "Months"); Pump(700); Shot(w, "12-months"); w.Home(); Pump(200); Press(w, "Folders"); Pump(700); Shot(w, "13-folders");
             w.Home(); Pump(200); Press(w, "Exact copies"); Pump(1500); Shot(w, "14-copies"); w.Listen(Act.Bin); Pump(300); Shot(w, "15-settings");
+            string fake = Path.Combine(data, "app", "Declutr.exe"); Directory.CreateDirectory(Path.GetDirectoryName(fake)); File.WriteAllText(fake, "old"); w.Home(); Pump(200); w.Settings.LastVersion = "0.1";
+            var k = new System.Security.Cryptography.RSACryptoServiceProvider(2048); byte[] app = { 1, 2, 3 }; string sha = BitConverter.ToString(new System.Security.Cryptography.SHA256Cng().ComputeHash(app)).Replace("-", "").ToLowerInvariant();
+            string note = "version=99.0\nsha256=" + sha + "\nsignature=" + Convert.ToBase64String(k.SignData(System.Text.Encoding.UTF8.GetBytes("Declutr update\n99.0\n" + sha), System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1));
+            w.StartUpdates(new Updater(fake, data, App.Version, k.ToXmlString(false), (u, n) => u.EndsWith("update.txt") ? System.Text.Encoding.UTF8.GetBytes(note) : app)); Pump(900); Shot(w, "17-update");
+            Is(File.ReadAllBytes(fake).Length == 3 && w.Settings.LastVersion == App.Version, "an update goes in by itself while the app is open"); w.ShowSettings(); Pump(300); Shot(w, "18-settings");
             var tot = w.Store.Since(DateTime.MinValue); w.Home(); Pump(200); Press(w, "Stats"); Pump(400); Shot(w, "16-stats"); Is(tot.Cleared == bin.Count(i => i.Status == Status.Gone) && tot.ClearedBytes == bin.Where(i => i.Status == Status.Gone).Sum(i => i.Size), "stats match what was really sent to the Recycle Bin");
-            w.Close(); Pump(200); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
+            w.Home(); Pump(200); Press(w, "Restart to update"); Is(w.Restart, "the update button closes the app and asks for a restart"); Pump(200); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
         }
 
         static Deck Start(MainWindow w, Func<Item, bool> which, string title)

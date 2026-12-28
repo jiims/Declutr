@@ -19,7 +19,7 @@ namespace Declutr
     class MainWindow : Window
     {
         public readonly Store Store; public readonly Settings Settings; public readonly Pictures Pics;
-        public Scanner Scan = new Scanner("");
+        public Scanner Scan = new Scanner(""); public Updater Updater; public bool Restart;
         Copies copies;
         readonly Grid page = new Grid(), over = new Grid();
         readonly DispatcherTimer beat;
@@ -40,6 +40,27 @@ namespace Declutr
             beat = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) }; beat.Tick += (s, e) => Beat(); beat.Start();
             string start = !string.IsNullOrEmpty(folder) ? folder : Settings.Folder;
             if (Directory.Exists(start)) Open(start); else Welcome();
+        }
+
+        // ----- updates -----
+        bool asking;
+        public void StartUpdates(Updater u)
+        {
+            Updater = u;
+            if (Settings.LastVersion != App.Version) { if (Settings.LastVersion != "") Toast(App.Name + " was updated to version " + App.Version + "."); Settings.LastVersion = App.Version; Settings.Save(); }
+            if (Settings.Updates) Check(f => { if (f == Found.Installed && Deck == null) Toast("Version " + Updater.NewVersion + " is ready. It starts the next time you open " + App.Name + "."); });
+        }
+        void Check(Action<Found> then)
+        {
+            if (asking || Updater == null) return; asking = true;
+            var t = new Thread(() => { Found f = Updater.Run(); Dispatcher.BeginInvoke(new Action(() => { asking = false; if (f == Found.Installed && refresh != null) refresh(); then(f); })); });
+            t.IsBackground = true; t.Start();
+        }
+        void CheckNow()
+        {
+            Toast("Asking GitHub…");
+            Check(f => Toast(Updater.NewVersion != null ? "Version " + Updater.NewVersion + " is ready. Restart " + App.Name + " to use it." : f == Found.Nothing ? "You have the newest version." : f == Found.NoAnswer ? "GitHub didn't answer, or there is no version to download yet."
+                : f == Found.NotGenuine ? "The new version couldn't be checked, so it wasn't installed." : "There is a new version, but this folder can't be changed. Download it from GitHub."));
         }
 
         void Paint() { Look.Use(Settings.Theme); Background = Look.Back; Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ThinScroll(); }
@@ -98,7 +119,7 @@ namespace Declutr
         void Welcome()
         {
             var c = Look.Col(Look.T(App.Name, 52, Look.Text, true), Look.Wrap(Look.T("Go through your photos and videos one at a time. Left to bin, right to keep.", 18, Look.Soft, false, 6)),
-                Look.Gap(Look.Bold("Choose a folder", Ask), 0, 28), Look.T("Or drop a folder here. Nothing leaves your PC.", 14, Look.Soft, false, 16));
+                Look.Gap(Look.Bold("Choose a folder", Ask), 0, 28), Look.T("Or drop a folder here. Your files never leave your PC.", 14, Look.Soft, false, 16));
             foreach (FrameworkElement e in c.Children) e.HorizontalAlignment = HorizontalAlignment.Center;
             c.VerticalAlignment = VerticalAlignment.Center; Turn(c, null);
         }
@@ -120,13 +141,15 @@ namespace Declutr
                     if (!Fresh(i)) continue;
                     if (i.Video) { vid++; vidB += i.Size; } else { pho++; phoB += i.Size; if (i.Screenshot) { sho++; shoB += i.Size; } }
                 }
-                string sig = string.Join("|", all, allB, vid, pho, sho, bin, lat, Scan.Done, Width); if (sig == shown) return; shown = sig;
+                string sig = string.Join("|", all, allB, vid, pho, sho, bin, lat, Scan.Done, Width, Updater == null ? null : Updater.NewVersion); if (sig == shown) return; shown = sig;
                 var g = new Grid { MaxWidth = 1060 };
                 for (int n = 0; n < 4; n++) g.ColumnDefinitions.Add(new ColumnDefinition());
                 foreach (var h in new[] { GridLength.Auto, new GridLength(1.35, GridUnitType.Star), new GridLength(1, GridUnitType.Star), new GridLength(1, GridUnitType.Star), GridLength.Auto }) g.RowDefinitions.Add(new RowDefinition { Height = h });
 
                 var head = new DockPanel { Margin = new Thickness(6, 0, 6, 14) };
-                var right = Look.Row(Look.Gap(Look.Quiet("Stats", ShowStats), 0, 0, 10), Look.Gap(Look.Quiet("Change folder", Ask), 0, 0, 10), Look.Round(Look.IGear, "Settings", ShowSettings)); right.VerticalAlignment = VerticalAlignment.Top; DockPanel.SetDock(right, Dock.Right); head.Children.Add(right);
+                var update = Look.Gap(Look.Btn(Look.T("Restart to update", 14, Look.Ink, true), Look.Yellow, () => { Restart = true; Close(); }, 20, null, true, Updater == null ? "" : "Version " + Updater.NewVersion), 0, 0, 10);
+                if (Updater == null || Updater.NewVersion == null) update.Visibility = Visibility.Collapsed;
+                var right = Look.Row(update, Look.Gap(Look.Quiet("Stats", ShowStats), 0, 0, 10), Look.Gap(Look.Quiet("Change folder", Ask), 0, 0, 10), Look.Round(Look.IGear, "Settings", ShowSettings)); right.VerticalAlignment = VerticalAlignment.Top; DockPanel.SetDock(right, Dock.Right); head.Children.Add(right);
                 string take = all == 0 ? (Scan.Done ? "No photos or videos found in " : "Looking in ") + Scan.Root : (Scan.Done ? "" : "Still looking. So far, ") + Say.Files(all) + (all == 1 ? " takes up " : " take up ") + Say.Bytes(allB) + " in " + Scan.Root;
                 var sub = Look.T(take, 15, Look.Soft); sub.ToolTip = Scan.Root;
                 head.Children.Add(Look.Col(Look.T(App.Name, 34, Look.Text, true), sub));
@@ -405,7 +428,7 @@ namespace Declutr
         public void ShowSettings()
         {
             settingsBody = new StackPanel();
-            Turn(Frame("Settings", App.Name + " " + App.Version + ". Everything stays on this PC.", new ScrollViewer { Content = settingsBody, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }), null); ShowSettingsBody();
+            Turn(Frame("Settings", App.Name + " " + App.Version + ". Your photos and videos never leave this PC.", new ScrollViewer { Content = settingsBody, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }), null); ShowSettingsBody();
         }
         void ShowSettingsBody()
         {
@@ -420,6 +443,8 @@ namespace Declutr
             settingsBody.Children.Add(Look.Gap(Look.T("Playing and looks", 18, Look.Text, true), 4, 0, 0, 8));
             Line("Videos start by themselves", Switch(Settings.AutoPlay, v => Settings.AutoPlay = v)); Line("Sound in videos", Switch(!Settings.Muted, v => Settings.Muted = !v));
             Line("Colours", Look.Quiet(Settings.Theme == "dark" ? "Dark" : Settings.Theme == "light" ? "Light" : "Same as Windows", () => { Settings.Theme = Settings.Theme == "system" ? "light" : Settings.Theme == "light" ? "dark" : "system"; Settings.Save(); Paint(); ShowSettings(); }));
+            settingsBody.Children.Add(Look.Gap(Look.T("Updates", 18, Look.Text, true), 4, 20, 0, 8));
+            Line("Update by itself (asks GitHub when the app opens)", Switch(Settings.Updates, v => Settings.Updates = v)); Line("Version " + App.Version, Look.Quiet("Check now", CheckNow));
             settingsBody.Children.Add(Look.Gap(Look.T("Folders to leave out", 18, Look.Text, true), 4, 20, 0, 8));
             foreach (string s0 in Settings.Skip) { string s = s0; Line(s, Look.Quiet("Remove", () => { Settings.Skip.Remove(s); Settings.Save(); Again(); })); }
             var add = Look.Quiet("Add a folder", () => { string f = FolderPicker.Ask(this, Scan.Root); if (f != null && !Settings.Skip.Contains(f)) { Settings.Skip.Add(f); Settings.Save(); Again(); } }); add.HorizontalAlignment = HorizontalAlignment.Left; settingsBody.Children.Add(add);

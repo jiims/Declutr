@@ -240,8 +240,8 @@ namespace Declutr
             { Act.Play, Key.Space }, { Act.Mute, Key.M }, { Act.Open, Key.Enter }, { Act.Show, Key.E } };
 
         public Dictionary<Act, Key> Keys = new Dictionary<Act, Key>(Defaults);
-        public string Folder = "", Theme = "system";
-        public bool Muted = false, AutoPlay = true;
+        public string Folder = "", Theme = "system", LastVersion = "";
+        public bool Muted = false, AutoPlay = true, Updates = true;
         public List<string> Skip = new List<string>();
         readonly string file;
 
@@ -258,6 +258,8 @@ namespace Declutr
                 else if (k == "theme") Theme = v;
                 else if (k == "muted") Muted = v == "yes";
                 else if (k == "autoplay") AutoPlay = v == "yes";
+                else if (k == "updates") Updates = v == "yes";
+                else if (k == "version") LastVersion = v;
                 else if (k == "skip") { if (v != "") Skip.Add(v); }
                 else if (k.StartsWith("key.") && Enum.TryParse(k.Substring(4), out a) && Enum.TryParse(v, out key) && Allowed(key)) Keys[a] = key;
             }
@@ -266,7 +268,7 @@ namespace Declutr
 
         public void Save()
         {
-            var o = new List<string> { "folder=" + Folder, "theme=" + Theme, "muted=" + (Muted ? "yes" : "no"), "autoplay=" + (AutoPlay ? "yes" : "no") };
+            var o = new List<string> { "folder=" + Folder, "theme=" + Theme, "muted=" + (Muted ? "yes" : "no"), "autoplay=" + (AutoPlay ? "yes" : "no"), "updates=" + (Updates ? "yes" : "no"), "version=" + LastVersion };
             o.AddRange(Skip.Select(s => "skip=" + s));
             o.AddRange(Keys.Select(k => "key." + k.Key + "=" + k.Value));
             File.WriteAllLines(file, o, new UTF8Encoding(false));

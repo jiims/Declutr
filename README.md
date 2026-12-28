@@ -35,8 +35,14 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 - It has no way to erase a file for good. If Windows would erase a file instead of recycling it (a USB stick, a file too big for the Recycle Bin, a very long path), the file stays where it is and the Bin says why. Some of those can go to a folder called `_Swiped to delete` instead.
 - It stops when the Recycle Bin is full, because Windows would otherwise erase the oldest things in it.
 - A file that changed after you swiped it is left alone.
-- It never goes online. Files that are only in the cloud (OneDrive) are skipped, so nothing is downloaded either.
+- Your photos and videos never leave your PC. Files that are only in the cloud (OneDrive) are skipped, so nothing is downloaded either.
 - It skips hidden files, shortcuts and linked folders.
+
+## Updates
+
+When it opens, Declutr asks GitHub whether there is a new version, downloads it, and uses it the next time you open it. That is the only time it goes online, and you can turn it off in Settings. Your choices and settings stay as they are.
+
+Every update is signed with a key that isn't on GitHub, and Declutr refuses one that isn't genuine. The version before it stays in the `data` folder.
 
 Your choices and settings are in the `data` folder next to the app.
 
@@ -47,6 +53,10 @@ JPG, PNG, GIF (the first frame), BMP, WebP, TIFF, HEIC, AVIF and camera raw, and
 ## Tests
 
 `tests\test.bat <new work folder>` makes dummy photos and videos and tests the app on them. It needs Python with Pillow, and ffmpeg. A few dummy files end up in your Recycle Bin.
+
+## Making a new version
+
+Raise `Version` in `src\Info.cs`, write what changed in `release\notes.md`, commit and push, then run `tools\release.ps1 -Publish`. It needs the private signing key. If you make your own version of Declutr, put your own public key and address in `src\Update.cs`.
 
 ## Licence
 
