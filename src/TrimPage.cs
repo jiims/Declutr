@@ -15,7 +15,7 @@ namespace Declutr
     /// <summary>A timeline with a handle for the start, one for the end, and a line for what is on screen. All from 0 to 1.</summary>
     class Range : Canvas
     {
-        public double From, To = 1, At, Least; public Action<int> Moved; public Func<double, double> Snap = v => v; public int Held { get; private set; }      // 1: the start, 2: the end, 3: the place
+        public double From, To = 1, At, Least; public Action<int> Moved; public Action Done; public Func<double, double> Snap = v => v; public int Held { get; private set; }      // 1: the start, 2: the end, 3: the place
         const double Edge = 16; readonly Border back = Bit(Look.Hair, 10, 5), part = Bit(Look.Green, 10, 0), start = Bit(Look.Strong, 34, 5), end = Bit(Look.Strong, 34, 5), line = Bit(Look.MarkOne, 34, 1.5);
         static Border Bit(Brush b, double high, double round) { return new Border { Background = b, Height = high, CornerRadius = new CornerRadius(round), Width = 0 }; }
         public Range()
@@ -32,7 +32,7 @@ namespace Declutr
             if (Held == 0) return; double v = Math.Max(0, Math.Min(1, (x - Edge + (Held == 1 ? 6 : Held == 2 ? -6 : 0)) / Long));
             if (Held == 1) At = From = Snap(Math.Max(0, Math.Min(v, To - Least))); else if (Held == 2) At = To = Math.Min(1, Math.Max(v, From + Least)); else At = v; Draw(); if (Moved != null) Moved(Held);
         }
-        public void Up() { Held = 0; }
+        public void Up() { if (Held == 0) return; Held = 0; if (Done != null) Done(); }
         protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e) { e.Handled = true; Down(e.GetPosition(this).X); if (!CaptureMouse()) Up(); }
         protected override void OnMouseMove(MouseEventArgs e) { if (Held != 0) Go(e.GetPosition(this).X); }
         protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e) { e.Handled = true; ReleaseMouseCapture(); Up(); }
@@ -87,7 +87,7 @@ namespace Declutr
             const string keys = "Drag the two ends, or play to a spot and press I for the start and O for the end. The arrow keys move 1 second, with Shift 0.1. The start jumps between the places where this video can be cut without losing quality.";
             var stage = new Grid { Background = Brushes.Transparent }; var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center }; var sound = new Sound(Settings, () => card == null ? null : card.Player);
             Func<Video> film = () => card == null || card.Player == null || card.Player.W == 0 ? null : card.Player; var tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
-            Action<double> go = s => { var p = film(); if (p == null) return; was = Math.Max(0, Math.Min(all - 0.1, s)); p.Position = TimeSpan.FromSeconds(was); };
+            Action<double> go = s => { var p = film(); if (p == null) return; was = Math.Max(0, Math.Min(all - 0.1, s)); if (range.Held != 0) p.Scrub(TimeSpan.FromSeconds(was)); else p.Position = TimeSpan.FromSeconds(was); };
             Button fresh = null, swap = null, cancel = null;
             Action draw = () => { double a = range.From * all, b = range.To * all; words.Text = all == 0 ? "" : Exact(a) + " to " + Exact(b) + "   ·   " + Exact(b - a) + " long   ·   now at " + Exact(range.At * all); bool some = all > 0 && able && !busy && b - a < all - 0.05; fresh.IsEnabled = swap.IsEnabled = some; range.Draw(); };
             Action<string> open = says =>
@@ -117,7 +117,7 @@ namespace Declutr
             Func<string, Brush, Brush, Action, string, Button> button = (s, back, ink, act, tip) => { var b = Look.Btn(Look.T(s, 14, ink, true), back, act, 20, null, false); b.ToolTip = tip; b.Margin = new Thickness(4, 0, 4, 0); return b; };
             row.Children.Add(button("Start here", Look.Panel, Look.Text, () => { if (!busy) set(1); }, "The clip starts at what you see now (I)")); row.Children.Add(button("End here", Look.Panel, Look.Text, () => { if (!busy) set(2); }, "The clip ends at what you see now (O)"));
             row.Children.Add(fresh = button("Save as a new clip", Look.Green, Look.Ink, () => TrimSave(false), "The original stays as it is")); row.Children.Add(swap = button("Replace the original", Look.Yellow, Look.Ink, () => TrimSave(true), "The original goes to the Windows Recycle Bin, where you can still get it back")); row.Children.Add(cancel = button("Cancel (Esc)", Look.Panel, Look.Text, () => LargeKey(Key.Escape), null));
-            range.Moved = which => { go(range.At * all); past = which == 3 && range.At > range.To; draw(); };
+            range.Done = () => { var p = film(); if (p != null) p.Release(true); }; range.Moved = which => { go(range.At * all); past = which == 3 && range.At > range.To; draw(); };
             tick.Tick += (s, e) =>
             {
                 if (mark != null) { mark(); return; } var p = film(); if (p == null || all == 0 || range.Held != 0) return; double now = p.Position.TotalSeconds, a = range.From * all, b = range.To * all;

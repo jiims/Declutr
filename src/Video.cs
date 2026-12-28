@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace Declutr
 {
@@ -43,10 +44,10 @@ namespace Declutr
                 bool wide = b.W > 0 && b.H > 0; W = wide ? b.W : a.W; H = wide ? b.H : a.H;
                 Length = Read(false); player.SetMute(muted); player.SetVolume(volume / 100f);
                 if (Ready != null) Ready();
-                if (start) player.Play(); else player.Pause();
+                playing = start; if (start) Run(); else player.Pause();
             }
-            else if (type == 3) { if (again) Jump(); else busy = false; }      // got there
-            else if (type == 11) { busy = again = false; Position = TimeSpan.Zero; player.Play(); }      // ended: go round again
+            else if (type == 3) Landed();
+            else if (type == 11) { busy = again = false; there = false; if (held) return; Position = TimeSpan.Zero; Run(); }      // ended: go round again
         }
 
         TimeSpan Read(bool now)
@@ -56,21 +57,66 @@ namespace Declutr
         }
         public TimeSpan Position
         {
-            get { return busy && Environment.TickCount - since < 4000 ? target : Read(true); }
-            set { if (player == null) return; target = value < TimeSpan.Zero ? TimeSpan.Zero : value; if (busy && Environment.TickCount - since < 4000) again = true; else Jump(); }
+            get { return held || busy && Environment.TickCount - since < 4000 ? target : Read(true); }
+            set { Ask(value, true); }
         }
-        // Dragging asks for many places in a row. Only one jump runs at a time, and the last one asked for always comes next.
-        bool busy, again; int since; TimeSpan target;
-        void Jump() { again = false; since = Environment.TickCount; var p = new Prop { Kind = 20, Value = target.Ticks }; Guid g = Guid.Empty; busy = player.SetPosition(ref g, ref p) == 0; }
+
+        // A video can only be drawn from a full picture on, and those can be seconds apart. Getting to a place far behind one takes long in a big video,
+        // so dragging shows the full picture before each place at once, and the exact place follows when the mouse rests or lets go.
+        // Only one jump runs at a time, and the last one asked for always comes next.
+        bool busy, again, exact, held, strict, there, known, playing = true; int since, turn; TimeSpan target, aim; double speed = 5; long full = -1; Fulls fulls; DispatcherTimer rest;
+        /// <summary>How many jumps have arrived, and where the last one went.</summary>
+        public int Jumps { get; private set; }
+        public TimeSpan Aim { get { return aim; } }
+        void Ask(TimeSpan t, bool exactly) { if (player == null) return; target = t < TimeSpan.Zero ? TimeSpan.Zero : t; exact = exactly; if (rest != null) rest.Stop(); if (busy && Environment.TickCount - since < 4000) again = true; else Jump(); }
+        /// <summary>For every move of a drag. The video stands still until Release.</summary>
+        public void Scrub(TimeSpan t) { if (player == null) return; if (!held) { held = true; player.Pause(); } Ask(t, false); }
+        /// <summary>The drag is over. Close enough is fine for the timeline, but not for picking where a clip ends.</summary>
+        public void Release(bool exactly) { if (!held) return; held = false; strict = exactly; if (player != null && !busy) Settle(); }
+        void Jump()
+        {
+            again = false; busy = true; since = Environment.TickCount; int mine = ++turn; if (exact) { full = -1; Go(target); return; }
+            var t = target; if (fulls == null) fulls = new Fulls(path); var f = fulls;
+            System.Threading.ThreadPool.QueueUserWorkItem(x =>
+            {
+                long at = f.Before(t.Ticks + 1000000);      // a little further, as the place asked for can be a hair before the full picture that is meant
+                Dispatcher.BeginInvoke(new Action(() => { if (player == null || mine != turn) return; bool same = there && at == full; full = at; var start = TimeSpan.FromTicks(at + 10000);
+                    // Light videos can show the place itself in no time. How light one is shows after the first such jump. A short video can have just one full picture, so there it is worth more.
+                    bool near = at < 0 || at <= t.Ticks && (known ? speed > 6 && Behind(t) / speed < (same && Length.TotalSeconds < 60 ? 1 : 0.1) : same && Length.TotalSeconds < 60 && Behind(t) < 1.5); Go(near ? t : start);
+                }));
+            });
+        }
+        double Behind(TimeSpan t) { return TimeSpan.FromTicks(t.Ticks - full).TotalSeconds; }
+        void Go(TimeSpan t)
+        {
+            if (there && t == aim) { Arrived(); return; }      // asking for the picture that is already there can take Windows a second
+            there = false; aim = t; since = Environment.TickCount; var p = new Prop { Kind = 20, Value = t.Ticks }; Guid g = Guid.Empty; busy = player.SetPosition(ref g, ref p) == 0; if (!busy && !held && playing) Run();
+        }
+        void Landed()
+        {
+            if (!busy || there) return; there = true; Jumps++; int took = Environment.TickCount - since; if (full >= 0 && Behind(aim) > 0.3) { known = true; speed = Math.Max(0.5, Behind(aim) / Math.Max(0.015, (took - 30) / 1000.0)); }
+            Arrived();
+        }
+        void Arrived()
+        {
+            if (again) { Jump(); return; } busy = false; if (!held) { Settle(); return; }
+            if (rest == null) { rest = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) }; rest.Tick += (s, e) => { rest.Stop(); if (held && !busy && player != null && Off > 0.05 && Behind(target) / speed < 0.4) Finish(); }; } rest.Stop(); rest.Start();
+        }
+        double Off { get { return exact ? 0 : (target - aim).TotalSeconds; } }
+        void Settle() { if (rest != null) rest.Stop(); if (Off > 0.05 && (strict || Behind(target) / speed < 0.6 || Off > Length.TotalSeconds / 300)) Finish(); else if (playing) Run(); }
+        /// <summary>From the full picture to the place itself.</summary>
+        void Finish() { long f = full; exact = true; again = false; busy = true; turn++; full = f; Go(target); }
+
         public bool Muted { set { muted = value; if (player != null) player.SetMute(value); } }
         /// <summary>1 to 100.</summary>
         public int Volume { get { float v = 0; if (player != null) player.GetVolume(out v); return (int)Math.Round(v * 100); } set { volume = value; if (player != null) player.SetVolume(value / 100f); } }
-        public void Play() { if (player != null) player.Play(); }
-        public void Pause() { if (player != null) player.Pause(); }
+        public void Play() { playing = true; if (player != null && !held) Run(); }
+        void Run() { there = false; player.Play(); }
+        public void Pause() { playing = false; if (player != null) player.Pause(); }
         public void Close()
         {
             closed = true; if (player == null) return; var p = player; player = null;
-            p.Shutdown(); Marshal.ReleaseComObject(p);
+            p.Shutdown(); Marshal.ReleaseComObject(p); if (rest != null) rest.Stop(); if (fulls != null) fulls.Close();
         }
 
         protected override void DestroyWindowCore(HandleRef h) { Close(); DestroyWindow(h.Handle); }
@@ -123,5 +169,47 @@ namespace Declutr
         [DllImport("user32.dll")] static extern bool DestroyWindow(IntPtr h);
         [DllImport("user32.dll")] static extern int SetWindowRgn(IntPtr h, IntPtr r, bool draw);
         [DllImport("gdi32.dll")] static extern IntPtr CreateRoundRectRgn(int a, int b, int c, int d, int w, int h);
+    }
+
+    /// <summary>Finds the full pictures of a video with Windows' own reader, so it works for every kind of video that plays. It only reads.</summary>
+    class Fulls
+    {
+        readonly object one = new object(); readonly string path; IReader reader; bool tried, up, closed;
+        public Fulls(string path) { this.path = path; }
+        /// <summary>When the last full picture at or before this time is shown, or -1 if that can't be told.</summary>
+        public long Before(long ticks)
+        {
+            lock (one)
+            {
+                if (closed) return -1;
+                if (!tried)
+                {
+                    tried = true; try { up = MFStartup(0x20070, 1) == 0; if (!up || MFCreateSourceReaderFromURL(path, IntPtr.Zero, out reader) != 0) reader = null; } catch (DllNotFoundException) { reader = null; }
+                    if (reader != null) { reader.SetStreamSelection(-2, false); if (reader.SetStreamSelection(Film, true) != 0) Free(); }
+                }
+                if (reader == null) return -1; var g = Guid.Empty; var p = new Video.Prop { Kind = 20, Value = Math.Max(0, ticks) }; if (reader.SetCurrentPosition(ref g, ref p) != 0) return -1;
+                for (int n = 0; n < 5; n++)
+                {
+                    int stream, flags; long at; IntPtr sample; if (reader.ReadSample(Film, 0, out stream, out flags, out at, out sample) != 0) return -1;
+                    if (sample != IntPtr.Zero) { Marshal.Release(sample); return at > ticks ? -1 : at; } if ((flags & 3) != 0) return -1;
+                }
+                return -1;
+            }
+        }
+        void Free() { if (reader != null) Marshal.ReleaseComObject(reader); reader = null; }
+        /// <summary>Lets go of the file, so that it can be moved or binned.</summary>
+        public void Close() { lock (one) { closed = true; Free(); if (up) MFShutdown(); up = false; } }
+
+        const int Film = -4;      // the first video stream
+        [ComImport, Guid("70ae66f2-c809-4e4f-8915-bdcb406b7993"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IReader
+        {
+            [PreserveSig] int GetStreamSelection(int s, [MarshalAs(UnmanagedType.Bool)] out bool on); [PreserveSig] int SetStreamSelection(int s, [MarshalAs(UnmanagedType.Bool)] bool on); [PreserveSig] int GetNativeMediaType(int s, int n, out IntPtr t);
+            [PreserveSig] int GetCurrentMediaType(int s, out IntPtr t); [PreserveSig] int SetCurrentMediaType(int s, IntPtr r, IntPtr t); [PreserveSig] int SetCurrentPosition(ref Guid kind, ref Video.Prop p);
+            [PreserveSig] int ReadSample(int s, int control, out int stream, out int flags, out long at, out IntPtr sample);
+        }
+        [DllImport("mfplat.dll")] static extern int MFStartup(int version, int flags);
+        [DllImport("mfplat.dll")] static extern int MFShutdown();
+        [DllImport("mfreadwrite.dll", CharSet = CharSet.Unicode)] static extern int MFCreateSourceReaderFromURL(string url, IntPtr options, out IReader r);
     }
 }

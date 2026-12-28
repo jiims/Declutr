@@ -76,6 +76,16 @@ namespace Declutr
             var last = w.Binned()[0]; w.ShowBin(); Pump(200); Press(w, "Empty the Bin"); Pump(200); Is(says("from 1 folder, none of them in the folder you have open") && File.Exists(last.Path), "emptying asks first, and says the files are somewhere else"); Shot(w, "62-ask"); sent = null; w.Yes(); for (int n = 0; n < 100 && sent == null; n++) Pump(50); Is(!File.Exists(last.Path) && File.Exists(two[0].Path) && w.Binned().Count == 0, "then it goes, and the changed file stays");
             File.WriteAllLines(Path.Combine(data, "sent.txt"), burst.Select(i => i.Path).Concat(new[] { last.Path })); w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
         }
+        [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool PrintWindow(IntPtr w, IntPtr dc, int how);
+        /// <summary>The middle of the window as Windows draws it, with the video in it.</summary>
+        static byte[] Seen(Window w)
+        {
+            using (var b = new System.Drawing.Bitmap((int)w.ActualWidth, (int)w.ActualHeight)) using (var g = System.Drawing.Graphics.FromImage(b))
+            {
+                var dc = g.GetHdc(); bool ok = PrintWindow(new System.Windows.Interop.WindowInteropHelper(w).Handle, dc, 2); g.ReleaseHdc(dc); if (!ok) return new byte[0];
+                var m = new List<byte>(); for (int y = b.Height / 4; y < b.Height / 2; y += 6) for (int x = b.Width * 2 / 5; x < b.Width * 3 / 5; x += 6) { var c = b.GetPixel(x, y); m.Add(c.R); m.Add(c.G); m.Add(c.B); } return m.ToArray();
+            }
+        }
         /// <summary>Clicking and dragging the timeline, and what is said about videos that don't play.</summary>
         static int Timeline(string root, string data)
         {
@@ -96,6 +106,13 @@ namespace Declutr
             {
                 var d = Start(w, i => i.Name == name, name); Pump(1500); check(name + " while swiping", d.Bar, () => d.Showing, () => d.Press(Key.Space, false, false)); if (name[0] == 'l') Shot(w, "70-timeline");
                 Browse(w, "All", i => true); Pump(400); w.Tiles.Open(w.Items().First(i => i.Name == name)); Pump(1500); check(name + " in the large view", w.LargeBar, () => All<Card>(w).Last(), () => w.LargeKey(Key.Space)); if (name[0] == 'l') Shot(w, "71-timeline-large"); w.LargeKey(Key.Escape); Pump(100);
+            }
+            {   // a big recording: dragging keeps up, the picture follows, and it ends up where it was let go
+                var d = Start(w, i => i.Name == "heavy.mp4", "Heavy"); Pump(1500); var l = d.Bar.Seek; var p = d.Showing.Player; double all = p.Length.TotalSeconds; int got = p.Jumps; double last = 0, worst = 0; var t = System.Diagnostics.Stopwatch.StartNew(); l.Down(at(l, 0.1));
+                while (t.ElapsedMilliseconds < 2500) { l.To(at(l, 0.1 + 0.8 * t.ElapsedMilliseconds / 2500)); Pump(8); if (p.Jumps != got) { got = p.Jumps; worst = Math.Max(worst, t.ElapsedMilliseconds - last); last = t.ElapsedMilliseconds; } }
+                Is(worst < 450 && Math.Abs(l.Value - 0.9) < 0.02, "heavy.mp4: the picture keeps up with a drag, longest wait " + worst + " ms"); l.Up(); Pump(2500); double off = p.Position.TotalSeconds - all * 0.9; Is(off > -1 && off < 3, "heavy.mp4: it plays on from where it was let go, " + off.ToString("0.0") + " s on");
+                d.Press(Key.Space, false, false); Pump(200); Func<double, byte[]> look = part => { l.Down(at(l, part)); l.To(at(l, part)); Pump(700); var b = Seen(w); l.Up(); Pump(700); return b; }; byte[] a = look(0.2), b2 = look(0.7), c = look(0.2);
+                Is(a.Length > 0 && !a.SequenceEqual(b2) && a.SequenceEqual(c), "heavy.mp4: the picture on screen changes while dragging"); string path = d.Current.Path; d.Showing.Close(); bool free; try { using (new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) free = true; } catch (IOException) { free = false; } Is(free, "heavy.mp4: the file is let go of afterwards");
             }
             var u = Start(w, i => i.Name == "unfinished.mp4", "Unfinished"); Pump(1500); Is(All<System.Windows.Controls.TextBlock>(u.Showing).Any(t => t.Text == Media.Unfinished) && u.Showing.Player == null, "an unfinished recording is called that"); Shot(w, "72-unfinished");
             w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;

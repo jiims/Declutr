@@ -135,7 +135,8 @@ namespace Declutr
             Children.Add(Seek); Children.Add(Look.At(clock, 0, 1)); Children.Add(Look.At(Sound, 0, 2));
             trim = Look.Gap(Look.Btn(Look.T("Trim", 13, Look.Text, true), Look.Panel, cut, 14, new Thickness(12, 3, 12, 3), false), 12); trim.VerticalAlignment = VerticalAlignment.Center; ToolTipService.SetShowOnDisabled(trim, true); ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); Children.Add(Look.At(trim, 0, 3));
             // Stops just short of the end, where the video would start again.
-            Seek.Moved = () => { var p = player(); if (p == null || p.W == 0) return; double all = p.Length.TotalSeconds; p.Position = TimeSpan.FromSeconds(Math.Max(0, Math.Min(all - 0.3, all * Seek.Value))); Tick(); };
+            Seek.Moved = () => { var p = player(); if (p == null || p.W == 0) return; double all = p.Length.TotalSeconds; p.Scrub(TimeSpan.FromSeconds(Math.Max(0, Math.Min(all - 0.3, all * Seek.Value)))); Tick(); };
+            Seek.Done = () => { var p = player(); if (p != null) p.Release(false); };
             tick.Tick += (s, e) => Tick(); Loaded += (s, e) => tick.Start(); Unloaded += (s, e) => tick.Stop();
         }
         /// <summary>Only some kinds of video can be trimmed, and not while they are being shrunk.</summary>
