@@ -1,0 +1,421 @@
+// The window, the start page, and the lists: months, folders, exact copies, the Bin and settings.
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace Declutr
+{
+    class MainWindow : Window
+    {
+        public readonly Store Store; public readonly Settings Settings; public readonly Pictures Pics;
+        public Scanner Scan = new Scanner("");
+        Copies copies;
+        readonly Grid page = new Grid(), over = new Grid();
+        readonly DispatcherTimer beat;
+        Action refresh; bool sawDone; Act? listening;
+        List<Item> snap = new List<Item>();
+        public Deck Deck { get { return page.Children.Count > 0 ? page.Children[0] as Deck : null; } }
+
+        public MainWindow(string dataDir, string folder)
+        {
+            Store = new Store(dataDir); Settings = new Settings(dataDir); Pics = new Pictures(Dispatcher);
+            Title = App.Name; Width = 1180; Height = 860; MinWidth = 820; MinHeight = 640; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            FontFamily = Look.Letters(dataDir); UseLayoutRounding = true; AllowDrop = true;
+            var root = new Grid(); root.Children.Add(page); root.Children.Add(over); Content = root;
+            Paint();
+            PreviewKeyDown += OnKey;
+            Drop += (s, e) => { var f = e.Data.GetData(DataFormats.FileDrop) as string[]; if (f != null && f.Length > 0) Open(Directory.Exists(f[0]) ? f[0] : Path.GetDirectoryName(f[0])); };
+            Closed += (s, e) => { if (Deck != null) Deck.Leave(); Scan.Stop(); if (copies != null) copies.Stop = true; Store.Dispose(); };
+            beat = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) }; beat.Tick += (s, e) => Beat(); beat.Start();
+            string start = !string.IsNullOrEmpty(folder) ? folder : Settings.Folder;
+            if (Directory.Exists(start)) Open(start); else Welcome();
+        }
+
+        void Paint() { Look.Use(Settings.Theme); Background = Look.Back; Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ThinScroll(); }
+
+        // ----- the files -----
+        public IEnumerable<Item> Items() { return snap; }
+        public void Total(Func<Item, bool> which, out int n, out long size) { n = 0; size = 0; foreach (var i in snap) if (which(i)) { n++; size += i.Size; } }
+        public string Short(string folder)
+        {
+            string r = Scan.Root.TrimEnd('\\');
+            if (string.Equals(folder.TrimEnd('\\'), r, StringComparison.OrdinalIgnoreCase)) return Path.GetFileName(r) == "" ? r : Path.GetFileName(r);
+            return folder.StartsWith(r + "\\", StringComparison.OrdinalIgnoreCase) ? folder.Substring(r.Length + 1) : folder;
+        }
+
+        public void Open(string folder)
+        {
+            Scan.Stop(); if (copies != null) { copies.Stop = true; copies = null; }
+            Scan = new Scanner(Path.GetFullPath(folder)); snap = new List<Item>(); sawDone = false;
+            Settings.Folder = Scan.Root; Settings.Save();
+            Scan.Start(Store, Settings.Skip); Home();
+        }
+
+        void Beat()
+        {
+            if (sawDone) { if (copies != null && !copies.Done && refresh != null) refresh(); return; }
+            bool done = Scan.Done; snap = Scan.Snapshot();
+            if (Scan.Root != "" && done) sawDone = true;
+            if (Deck != null) { if (done && Scan.Root != "" || Deck.Current == null) Deck.Refill(true); }
+            else if (refresh != null) refresh();
+        }
+
+        void Ask() { string f = FolderPicker.Ask(this, Settings.Folder); if (f != null) Open(f); }
+
+        void Turn(UIElement e, Action again) { if (Deck != null) Deck.Leave(); page.Children.Clear(); page.Children.Add(e); refresh = again; listening = null; }
+
+        void OnKey(object s, KeyEventArgs e)
+        {
+            Key k = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (over.Children.Count > 0 && over.Tag != null) { if (k == Key.Escape && (string)over.Tag == "ask") CloseAsk(); else if ((string)over.Tag == "ask") return; e.Handled = true; return; }
+            if (listening != null)
+            {
+                e.Handled = true; Act a = listening.Value;
+                if (k == Key.Escape) { listening = null; ShowSettings(); return; }
+                if (Settings.SetKey(a, k)) { Settings.Save(); listening = null; ShowSettings(); }
+                return;
+            }
+            if (Deck != null)
+            {
+                if (k == Key.Escape) { Home(); e.Handled = true; }
+                else if ((Keyboard.Modifiers & ModifierKeys.Alt) == 0) e.Handled = Deck.Press(k, e.IsRepeat, (Keyboard.Modifiers & ModifierKeys.Control) != 0);
+            }
+            else if (k == Key.Escape && Scan.Root != "") { Home(); e.Handled = true; }
+        }
+
+        // ----- start page -----
+        void Welcome()
+        {
+            var c = Look.Col(Look.T(App.Name, 52, Look.Text, true), Look.Wrap(Look.T("Go through your photos and videos one at a time. Left to bin, right to keep.", 18, Look.Soft, false, 6)),
+                Look.Gap(Look.Bold("Choose a folder", Ask), 0, 28), Look.T("Or drop a folder here. Nothing leaves your PC.", 14, Look.Soft, false, 16));
+            foreach (FrameworkElement e in c.Children) e.HorizontalAlignment = HorizontalAlignment.Center;
+            c.VerticalAlignment = VerticalAlignment.Center; Turn(c, null);
+        }
+
+        static bool Fresh(Item i) { return i.Status == Status.None && !i.Missing; }
+
+        public void Home()
+        {
+            if (Scan.Root == "") { Welcome(); return; }
+            string shown = null; Grid host = new Grid();
+            Action draw = () =>
+            {
+                int all = 0, vid = 0, pho = 0, sho = 0, bin = 0, lat = 0; long allB = 0, vidB = 0, phoB = 0, shoB = 0, binB = 0, latB = 0;
+                foreach (var i in snap)
+                {
+                    if (i.Status == Status.Gone) continue;
+                    if (i.Status == Status.Bin) { bin++; binB += i.Size; } else if (i.Status == Status.Later) { lat++; latB += i.Size; }
+                    all++; allB += i.Size;
+                    if (!Fresh(i)) continue;
+                    if (i.Video) { vid++; vidB += i.Size; } else { pho++; phoB += i.Size; if (i.Screenshot) { sho++; shoB += i.Size; } }
+                }
+                string sig = string.Join("|", all, allB, vid, pho, sho, bin, lat, Scan.Done, Width); if (sig == shown) return; shown = sig;
+                var g = new Grid { MaxWidth = 1060 };
+                for (int n = 0; n < 4; n++) g.ColumnDefinitions.Add(new ColumnDefinition());
+                foreach (var h in new[] { GridLength.Auto, new GridLength(1.35, GridUnitType.Star), new GridLength(1, GridUnitType.Star), new GridLength(1, GridUnitType.Star), GridLength.Auto }) g.RowDefinitions.Add(new RowDefinition { Height = h });
+
+                var head = new DockPanel { Margin = new Thickness(6, 0, 6, 14) };
+                var right = Look.Row(Look.Gap(Look.Quiet("Change folder", Ask), 0, 0, 10), Look.Round(Look.IGear, "Settings", ShowSettings)); right.VerticalAlignment = VerticalAlignment.Top; DockPanel.SetDock(right, Dock.Right); head.Children.Add(right);
+                string take = all == 0 ? (Scan.Done ? "No photos or videos found in " : "Looking in ") + Scan.Root : (Scan.Done ? "" : "Still looking. So far, ") + Say.Files(all) + (all == 1 ? " takes up " : " take up ") + Say.Bytes(allB) + " in " + Scan.Root;
+                var sub = Look.T(take, 15, Look.Soft); sub.ToolTip = Scan.Root;
+                head.Children.Add(Look.Col(Look.T(App.Name, 34, Look.Text, true), sub));
+                g.Children.Add(Look.At(head, 0, 0, 4));
+
+                var top = snap.Where(Fresh).OrderByDescending(i => i.Size).Take(20).ToList(); long topB = top.Sum(i => i.Size);
+                g.Children.Add(Look.At(Hero(top, topB), 1, 0, 4));
+                Tile(g, 2, 0, 1, Look.Blue, "Videos", vidB, vid, () => Swipe("Videos", i => i.Video));
+                Tile(g, 2, 1, 1, Look.Green, "Photos", phoB, pho, () => Swipe("Photos", i => !i.Video));
+                Tile(g, 2, 2, 1, Look.Lilac, "Screenshots", shoB, sho, () => Swipe("Screenshots", i => i.Screenshot));
+                Tile(g, 2, 3, 1, Look.Yellow, "Saved for later", latB, lat, () => Go(new Deck(this, "Saved for later", i => true, Order.Biggest, true)));
+                Plain(g, 0, "Months", "Go through one month", () => Groups(true));
+                Plain(g, 1, "Folders", "Go through one folder", () => Groups(false));
+                Plain(g, 2, "Exact copies", "Find files you have twice", ShowCopies);
+                Tile(g, 3, 3, 1, Look.Pink, "Bin", binB, bin, ShowBin);
+                string foot = Say.Count(Store.Swipes, "swipe", "swipes") + (Store.EmptiedBytes > 0 ? "   ·   " + Say.Bytes(Store.EmptiedBytes) + " cleared out" : "") + (Store.Streak() > 1 ? "   ·   " + Store.Streak() + " days in a row" : "")
+                    + (Scan.Online > 0 ? "   ·   " + Say.Files(Scan.Online) + " only online, left out" : "") + (Scan.Unreadable > 0 ? "   ·   " + Say.Count(Scan.Unreadable, "place", "places") + " Windows wouldn't open" : "");
+                g.Children.Add(Look.At(Look.Gap(Look.T(foot, 13, Look.Soft), 8, 12), 4, 0, 4));
+                host.Children.Clear(); host.Children.Add(g);
+            };
+            host.Margin = new Thickness(28, 24, 28, 18);
+            Turn(host, draw); snap = Scan.Snapshot(); draw();
+        }
+
+        void Go(Deck d) { Turn(d, null); }
+        void Swipe(string title, Func<Item, bool> which) { Go(new Deck(this, title, which, Order.Biggest)); }
+
+        Border Pic(Item i, double w, double h, double r, int size = Pictures.Thumb)
+        {
+            var b = new Border { Width = w, Height = h, CornerRadius = new CornerRadius(r), Background = Look.Panel }; bool on = true; b.Unloaded += (s, e) => on = false; b.Loaded += (s, e) => on = true;
+            if (i != null) Pics.Get(i, size, p => { if (p != null) b.Background = new ImageBrush(p) { Stretch = Stretch.UniformToFill }; }, () => on);
+            return b;
+        }
+
+        UIElement Hero(List<Item> top, long bytes)
+        {
+            var g = new Grid { ClipToBounds = true }; g.ColumnDefinitions.Add(new ColumnDefinition()); g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var go = Look.Btn(Look.T("Start", 15, Look.White, true), Look.Ink, () => Swipe("Biggest first", i => true), 24, new Thickness(30, 11, 30, 11)); go.HorizontalAlignment = HorizontalAlignment.Left; go.Margin = new Thickness(0, 12, 0, 0); go.IsEnabled = top.Count > 0;
+            var words = Look.Col(Look.T("Biggest first", 24, Look.Ink, true), Look.T(top.Count == 0 ? (Scan.Done ? "Everything here has a choice" : "Looking for your files") : top.Count == 1 ? "The last one takes up" : "Your " + top.Count + " biggest take up", 15, Look.InkSoft, false, 2),
+                Look.T(top.Count == 0 ? " " : Say.Bytes(bytes), 44, Look.Ink, true), go);
+            words.VerticalAlignment = VerticalAlignment.Center; g.Children.Add(Look.Gap(words, 28, 14, 10, 14));
+            var fan = new Grid { Width = 430, Margin = new Thickness(0, 0, 20, 0) }; int n = Math.Min(3, top.Count);
+            for (int k = n - 1; k >= 0; k--)
+            {
+                var p = Pic(top[k], 170, 210, 16, 512); p.BorderBrush = Look.White; p.BorderThickness = new Thickness(4); p.HorizontalAlignment = HorizontalAlignment.Left; p.VerticalAlignment = VerticalAlignment.Center;
+                p.Margin = new Thickness(20 + k * 110, 30, 0, 0); p.RenderTransformOrigin = new Point(0.5, 0.5); p.RenderTransform = new RotateTransform(-6 + k * 6); fan.Children.Add(p);
+            }
+            g.Children.Add(Look.At(fan, 0, 1));
+            return new Border { Background = Look.Yellow, CornerRadius = new CornerRadius(26), Margin = new Thickness(6), Child = g, ClipToBounds = true };
+        }
+
+        void Tile(Grid g, int row, int col, int span, Brush back, string title, long bytes, int n, Action go)
+        {
+            var c = Look.Col(Look.T(title, 17, Look.Ink, true), Look.T(Say.Bytes(bytes), 28, Look.Ink, true, 2), Look.T(Say.Files(n), 14, Look.InkSoft)); c.VerticalAlignment = VerticalAlignment.Center;
+            Place(g, row, col, span, Look.Btn(c, back, go, 24, new Thickness(22, 10, 18, 10)));
+        }
+        void Plain(Grid g, int col, string title, string sub, Action go)
+        {
+            var c = Look.Col(Look.T(title, 17, Look.Text, true), Look.T(sub, 14, Look.Soft, false, 2)); c.VerticalAlignment = VerticalAlignment.Center;
+            Place(g, 3, col, 1, Look.Btn(c, Look.Panel, go, 24, new Thickness(22, 10, 18, 10)));
+        }
+        static void Place(Grid g, int row, int col, int span, Button b) { b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(6); g.Children.Add(Look.At(b, row, col, span)); }
+
+        // ----- lists -----
+        class RowOf { public Func<UIElement> Make; }
+        /// <summary>A long list that only builds the rows you can see.</summary>
+        static ListBox Rows()
+        {
+            var l = new ListBox { Background = Brushes.Transparent, BorderThickness = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Stretch, Focusable = false };
+            var view = new FrameworkElementFactory(typeof(ScrollViewer)); view.SetValue(Control.FocusableProperty, false); view.SetValue(ScrollViewer.CanContentScrollProperty, true); view.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));
+            l.Template = new ControlTemplate(typeof(ListBox)) { VisualTree = view };      // the built-in one turns white behind a question
+            VirtualizingPanel.SetIsVirtualizing(l, true); VirtualizingPanel.SetScrollUnit(l, ScrollUnit.Pixel); ScrollViewer.SetHorizontalScrollBarVisibility(l, ScrollBarVisibility.Disabled);
+            var host = new FrameworkElementFactory(typeof(ContentControl)); host.SetValue(Control.FocusableProperty, false);
+            host.AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler((s, e) => Fill((ContentControl)s)));
+            l.ItemTemplate = new DataTemplate { VisualTree = host };
+            var st = new Style(typeof(ListBoxItem)); var t = new ControlTemplate(typeof(ListBoxItem)); var cp = new FrameworkElementFactory(typeof(ContentPresenter)); t.VisualTree = cp;
+            st.Setters.Add(new Setter(Control.TemplateProperty, t)); st.Setters.Add(new Setter(UIElement.FocusableProperty, false)); l.ItemContainerStyle = st;
+            return l;
+        }
+        static void Fill(ContentControl c) { var r = c.DataContext as RowOf; if (r != null) c.Content = r.Make(); }
+
+        Grid Frame(string title, string sub, UIElement body, params UIElement[] actions)
+        {
+            var g = new Grid { Margin = new Thickness(28, 22, 28, 18), MaxWidth = 1060 }; g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); g.RowDefinitions.Add(new RowDefinition());
+            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 16) }; var back = Look.Round(Look.IBack, "Back (Esc)", Home); DockPanel.SetDock(back, Dock.Left); top.Children.Add(back);
+            var acts = Look.Row(actions.Select(a => (UIElement)Look.Gap((FrameworkElement)a, 10)).ToArray()); acts.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(acts, Dock.Right); top.Children.Add(acts);
+            top.Children.Add(Look.Gap(Look.Col(Look.T(title, 26, Look.Text, true), Look.Wrap(Look.T(sub, 14, Look.Soft))), 16, 0, 10));
+            g.Children.Add(top); g.Children.Add(Look.At(body, 1)); return g;
+        }
+
+        static Border Strip(params UIElement[] parts)      // picture, words (stretch), then the rest
+        {
+            var d = new DockPanel { LastChildFill = true };
+            for (int n = 0; n < parts.Length; n++) if (n != 1) { DockPanel.SetDock(parts[n], n == 0 ? Dock.Left : Dock.Right); ((FrameworkElement)parts[n]).VerticalAlignment = VerticalAlignment.Center; d.Children.Add(parts[n]); }
+            var w = (FrameworkElement)parts[1]; w.VerticalAlignment = VerticalAlignment.Center; w.Margin = new Thickness(16, 0, 16, 0); d.Children.Add(w);
+            return new Border { Background = Look.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(10), Margin = new Thickness(0, 0, 8, 8), Child = d };
+        }
+
+        void Groups(bool months)
+        {
+            var list = Rows();
+            Action draw = () =>
+            {
+                var groups = snap.Where(i => i.Status != Status.Gone && !i.Missing).GroupBy(i => months ? i.Taken.ToString("yyyy-MM") : i.Folder).ToList();
+                groups = months ? groups.OrderByDescending(x => x.Key).ToList() : groups.OrderByDescending(x => x.Sum(i => i.Size)).ToList();
+                var rows = new List<RowOf>();
+                foreach (var g0 in groups)
+                {
+                    var g = g0; int all = g.Count(), left = g.Count(Fresh); long size = g.Sum(i => i.Size); var cover = g.FirstOrDefault(i => !i.Video) ?? g.First();
+                    string name = months ? cover.Taken.ToString("MMMM yyyy") : Short(g.Key), key = g.Key;
+                    rows.Add(new RowOf { Make = () => {
+                        var go = Look.Btn(Look.T(left == 0 ? "Done" : "Swipe", 14, Look.Ink, true), left == 0 ? Look.Green : Look.Yellow, () => Swipe(name, i => (months ? i.Taken.ToString("yyyy-MM") : i.Folder) == key)); go.IsEnabled = left > 0;
+                        return Strip(Pic(cover, 64, 64, 12), Look.Col(Look.T(name, 16, Look.Text, true), Look.T(Say.Files(all) + ", " + Say.Bytes(size) + (left < all ? "   ·   " + (all - left).ToString("N0") + " sorted" : ""), 14, Look.Soft)), go); } });
+                }
+                list.ItemsSource = rows;
+            };
+            Turn(Frame(months ? "Months" : "Folders", months ? "By the date in the file's name, or else the date the file was last changed." : "Biggest first. Each folder shows only the files directly inside it.", list), () => { if (list.Items.Count == 0 || sawDone) draw(); }); draw();
+        }
+
+        // ----- exact copies -----
+        void ShowCopies()
+        {
+            var list = Rows(); int shown = -1; var status = Look.Wrap(Look.T("", 14, Look.Soft)); Button all = null;
+            Action draw = null;
+            draw = () =>
+            {
+                if (copies == null) return;
+                List<List<Item>> g; lock (copies.Groups) g = copies.Groups.ToList();
+                var ex = g.SelectMany(Copies.Extras).ToList(); long b = ex.Sum(i => i.Size);
+                status.Text = (copies.Done ? (g.Count == 0 ? "No two files are the same." : "") : "Comparing files, " + copies.Progress.ToString("0%") + ". ") + (g.Count == 0 ? "" : Say.Count(g.Count, "set", "sets") + " of the same file. The extra copies take up " + Say.Bytes(b) + ".");
+                all.IsEnabled = ex.Count > 0;
+                if (shown == g.Count) return; shown = g.Count;
+                list.ItemsSource = g.Select(x => new RowOf { Make = () => CopyRow(x, draw) }).ToList();
+            };
+            all = Look.Bold("Bin all extra copies", () =>
+            {
+                List<List<Item>> g; lock (copies.Groups) g = copies.Groups.ToList(); var ex = g.SelectMany(Copies.Extras).ToList();
+                Confirm("Put " + Say.Files(ex.Count) + " in the Bin?", "One copy of each stays where it is. You can check the Bin and take anything back before you empty it.", "Put in the Bin", () => { foreach (var i in ex) Store.Set(i, Status.Bin); shown = -1; draw(); });
+            }); all.IsEnabled = false;
+            if (copies == null)
+            {
+                if (!Scan.Done) { Turn(Frame("Exact copies", "Still looking through the folder. Come back when that has finished.", new Grid()), () => { if (Scan.Done) ShowCopies(); }); return; }
+                copies = new Copies(); copies.Start(snap, Store);
+            }
+            var body = new DockPanel(); DockPanel.SetDock(status, Dock.Top); status.Margin = new Thickness(4, 0, 0, 12); body.Children.Add(status); body.Children.Add(list);
+            var mine = copies; bool last = false;
+            Turn(Frame("Exact copies", "Only files that are the same byte for byte.", body, all), draw); draw();
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }; t.Tick += (s, e) => { if (last || !body.IsLoaded && shown >= 0 && mine != copies) { t.Stop(); return; } last = mine.Done; if (body.IsVisible) draw(); }; t.Start();
+        }
+
+        UIElement CopyRow(List<Item> g, Action changed)
+        {
+            var lines = new StackPanel();
+            Action fill = null; fill = () =>
+            {
+                lines.Children.Clear(); var ex = Copies.Extras(g);
+                var head = new DockPanel(); var b = Look.Btn(Look.T(ex.Count == 0 ? "Sorted" : "Bin the extra copies", 14, Look.Ink, true), ex.Count == 0 ? Look.Green : Look.Pink, () => { foreach (var i in ex) Store.Set(i, Status.Bin); fill(); changed(); }); b.IsEnabled = ex.Count > 0;
+                DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); var h = Look.T(g.Count + " copies, " + Say.Bytes(g[0].Size) + " each", 16, Look.Text, true); h.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(h); lines.Children.Add(head);
+                foreach (var i0 in g)
+                {
+                    var i = i0; bool gone = i.Status == Status.Gone, binned = i.Status == Status.Bin; var line = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
+                    var pill = Look.Btn(Look.T(gone ? "Gone" : binned ? "In the Bin" : "Stays", 13, Look.Ink, true), binned || gone ? Look.Pink : Look.Green, () =>
+                    {
+                        if (!binned && g.Count(x => x.Status != Status.Bin && x.Status != Status.Gone) < 2) { Toast("One copy has to stay."); return; }
+                        Store.Set(i, binned ? Status.None : Status.Bin); fill(); changed();
+                    }, 14, new Thickness(12, 3, 12, 3)); pill.IsEnabled = !gone; pill.Width = 104;
+                    DockPanel.SetDock(pill, Dock.Left); line.Children.Add(pill); var p = Look.T(Short(i.Path), 14, Look.Text); p.ToolTip = i.Path; p.VerticalAlignment = VerticalAlignment.Center; line.Children.Add(Look.Gap(p, 10)); lines.Children.Add(line);
+                }
+            };
+            fill(); return Strip(Pic(g[0], 96, 96, 14), lines);
+        }
+
+        // ----- the Bin -----
+        public void ShowBin()
+        {
+            var bin = Sorted.By(snap.Where(i => i.Status == Status.Bin), Order.Biggest); long size = bin.Sum(i => i.Size);
+            if (bin.Count == 0) { var e = Look.T("What you swipe away waits here until you empty the Bin.", 16, Look.Soft); e.HorizontalAlignment = HorizontalAlignment.Center; e.VerticalAlignment = VerticalAlignment.Center; Turn(Frame("The Bin is empty", "", e, Look.Quiet("Open the Windows Recycle Bin", OpenRecycleBin)), null); return; }
+            var list = Rows(); var rows = new ObservableCollection<RowOf>(); TextBlock sub = null;
+            foreach (var i0 in bin)
+            {
+                var i = i0; RowOf r = null;
+                r = new RowOf { Make = () => {
+                    var words = Look.Col(Look.T(i.Name, 16, Look.Text, true), Look.T(Say.Bytes(i.Size) + "   ·   " + Short(i.Folder), 14, Look.Soft)); if (i.Problem != null) words.Children.Add(Look.Wrap(Look.T(i.Problem, 14, Look.Text, true, 2)));
+                    var look = Look.Quiet("Open", () => { try { if (File.Exists(i.Path)) Process.Start(i.Path); } catch (System.ComponentModel.Win32Exception) { Toast("No app on this PC opens this kind of file."); } });
+                    return Strip(Pic(i, 72, 72, 12), words, Look.Btn(Look.T("Take back", 14, Look.Ink, true), Look.Green, () => { Store.Set(i, Status.None); i.Problem = null; rows.Remove(r); if (rows.Count == 0) ShowBin(); else { long b = snap.Where(x => x.Status == Status.Bin).Sum(x => x.Size); sub.Text = Summary(rows.Count, b); } }), Look.Gap(look, 0, 0, 8)); } };
+                rows.Add(r);
+            }
+            list.ItemsSource = rows;
+            var acts = new List<UIElement>();
+            var stuck = bin.Where(i => i.Problem == Recycle.Explain(Fate.NoBin) || i.Problem == Recycle.Explain(Fate.TooBig)).ToList();
+            if (stuck.Count > 0) acts.Add(Look.Quiet("Move " + stuck.Count + " to a folder", () => Confirm("Move " + Say.Files(stuck.Count) + " to a folder?", "They go to \"" + Path.Combine(Scan.Root, Scanner.PileName) + "\", so you can delete them yourself when you're sure.", "Move them", () => Empty(stuck, true))));
+            acts.Add(Look.Quiet("Take all back", () => Confirm("Take everything back?", Say.Files(bin.Count) + " will be unsorted again.", "Take all back", () => { foreach (var i in bin) { Store.Set(i, Status.None); i.Problem = null; } ShowBin(); })));
+            acts.Add(Look.Bold("Empty the Bin", () => { var now = snap.Where(i => i.Status == Status.Bin).ToList(); Confirm("Empty the Bin?", Say.Files(now.Count) + " (" + Say.Bytes(now.Sum(i => i.Size)) + ") will go to the Windows Recycle Bin. You can still get them back from there. The space is free once you empty that too.", "Empty the Bin", () => Empty(now, false)); }));
+            var f = Frame("Bin", "", list, acts.ToArray()); sub = ((StackPanel)((DockPanel)f.Children[0]).Children[2]).Children[1] as TextBlock; sub.Text = Summary(bin.Count, size);
+            Turn(f, null);
+        }
+        static string Summary(int n, long b) { return Say.Files(n) + ", " + Say.Bytes(b) + ". Still in their folders until you empty the Bin."; }
+        static void OpenRecycleBin() { Process.Start("explorer.exe", "shell:RecycleBinFolder"); }
+
+        public Action<string> Emptied = s => { };      // for the tests
+        void Empty(List<Item> list, bool toFolder)
+        {
+            var words = Look.T("", 16, Look.Text, true); bool stop = false; string root = Scan.Root;
+            var c = Look.Col(words, Look.Gap(Look.Quiet("Stop", () => stop = true), 0, 16)); Cover(c, "busy");
+            var t = new Thread(() =>
+            {
+                int ok = 0, bad = 0, n = 0; long bytes = 0;
+                foreach (var i in list)
+                {
+                    if (stop) break; n++; int at = n; Dispatcher.BeginInvoke(new Action(() => words.Text = (toFolder ? "Moving " : "Emptying ") + at.ToString("N0") + " of " + list.Count.ToString("N0")));
+                    Fate f = toFolder ? Recycle.MoveToPile(i, root) : Recycle.Send(i);
+                    if (f == Fate.Recycled || f == Fate.Moved) { ok++; bytes += i.Size; Store.Set(i, Status.Gone); }
+                    else if (f == Fate.Missing) { i.Missing = true; Store.Set(i, Status.None); }
+                    else { bad++; i.Problem = Recycle.Explain(f); }
+                }
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    CloseAsk(); ShowBin();
+                    string say = Say.Files(ok) + " (" + Say.Bytes(bytes) + (toFolder ? ") moved to the folder." : ") sent to the Windows Recycle Bin.") + (bad > 0 ? " " + Say.Files(bad) + " stayed here, each with the reason." : "");
+                    Toast(say); Emptied(say);
+                }));
+            });
+            t.SetApartmentState(ApartmentState.STA); t.Start();      // not a background thread: closing the window lets the current file finish
+        }
+
+        // ----- settings -----
+        public static string KeyName(Key k)
+        {
+            switch (k)
+            {
+                case Key.Left: return "←"; case Key.Right: return "→"; case Key.Up: return "↑"; case Key.Down: return "↓"; case Key.Enter: return "Enter"; case Key.Back: return "Backspace";
+                case Key.PageUp: return "Page Up"; case Key.PageDown: return "Page Down";
+            }
+            string s = k.ToString();
+            if (s.Length == 2 && s[0] == 'D' && char.IsDigit(s[1])) return s.Substring(1);
+            if (s.StartsWith("NumPad")) return "Num " + s.Substring(6);
+            if (s.StartsWith("Oem")) { switch (k) { case Key.OemComma: return ","; case Key.OemPeriod: return "."; case Key.OemMinus: return "-"; case Key.OemPlus: return "+"; case Key.OemQuestion: return "/"; case Key.OemSemicolon: return ";"; case Key.OemQuotes: return "'"; case Key.OemOpenBrackets: return "["; case Key.OemCloseBrackets: return "]"; } return s.Substring(3); }
+            return s;
+        }
+
+        public void Listen(Act a) { ShowSettings(); listening = a; ShowSettingsBody(); }
+        StackPanel settingsBody;
+        public void ShowSettings()
+        {
+            settingsBody = new StackPanel();
+            Turn(Frame("Settings", App.Name + " " + App.Version + ". Everything stays on this PC.", new ScrollViewer { Content = settingsBody, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }), null); ShowSettingsBody();
+        }
+        void ShowSettingsBody()
+        {
+            settingsBody.Children.Clear(); var names = new Dictionary<Act, string> { { Act.Bin, "Bin" }, { Act.Keep, "Keep" }, { Act.Later, "Save for later" }, { Act.Undo, "Undo (Ctrl+Z always works too)" }, { Act.Play, "Play or pause a video" }, { Act.Mute, "Sound on or off" }, { Act.Open, "Open in another app" }, { Act.Show, "Show in its folder" } };
+            settingsBody.Children.Add(Look.Gap(Look.T("Keys", 18, Look.Text, true), 4, 0, 0, 8));
+            foreach (var n0 in names)
+            {
+                var n = n0; bool now = listening == n.Key;
+                Line(n.Value, Look.Btn(Look.T(now ? "Press a key" : KeyName(Settings.Keys[n.Key]), 14, now ? Look.Ink : Look.OnStrong, true), now ? Look.Yellow : Look.Strong, () => { listening = n.Key; ShowSettingsBody(); }, 16, new Thickness(16, 7, 16, 7)));
+            }
+            var reset = Look.Quiet("Use the original keys", () => { Settings.Keys = new Dictionary<Act, Key>(Settings.Defaults); Settings.Save(); ShowSettings(); }); reset.HorizontalAlignment = HorizontalAlignment.Left; settingsBody.Children.Add(Look.Gap(reset, 0, 4, 0, 22));
+            settingsBody.Children.Add(Look.Gap(Look.T("Playing and looks", 18, Look.Text, true), 4, 0, 0, 8));
+            Line("Videos start by themselves", Switch(Settings.AutoPlay, v => Settings.AutoPlay = v)); Line("Videos start with sound", Switch(!Settings.Muted, v => Settings.Muted = !v));
+            Line("Colours", Look.Quiet(Settings.Theme == "dark" ? "Dark" : Settings.Theme == "light" ? "Light" : "Same as Windows", () => { Settings.Theme = Settings.Theme == "system" ? "light" : Settings.Theme == "light" ? "dark" : "system"; Settings.Save(); Paint(); ShowSettings(); }));
+            settingsBody.Children.Add(Look.Gap(Look.T("Folders to leave out", 18, Look.Text, true), 4, 20, 0, 8));
+            foreach (string s0 in Settings.Skip) { string s = s0; Line(s, Look.Quiet("Remove", () => { Settings.Skip.Remove(s); Settings.Save(); Again(); })); }
+            var add = Look.Quiet("Add a folder", () => { string f = FolderPicker.Ask(this, Scan.Root); if (f != null && !Settings.Skip.Contains(f)) { Settings.Skip.Add(f); Settings.Save(); Again(); } }); add.HorizontalAlignment = HorizontalAlignment.Left; settingsBody.Children.Add(add);
+        }
+        void Again() { if (Scan.Root != "") Open(Scan.Root); ShowSettings(); }
+        void Line(string s, FrameworkElement what) { var d = new DockPanel(); DockPanel.SetDock(what, Dock.Right); d.Children.Add(what); var t = Look.T(s, 15, Look.Text); t.VerticalAlignment = VerticalAlignment.Center; t.ToolTip = s; d.Children.Add(t); settingsBody.Children.Add(new Border { Background = Look.Panel, CornerRadius = new CornerRadius(18), Padding = new Thickness(18, 7, 8, 7), Margin = new Thickness(0, 0, 8, 6), Child = d }); }
+        Button Switch(bool on, Action<bool> set) { return Look.Btn(Look.T(on ? "On" : "Off", 14, on ? Look.Ink : Look.Text, true), on ? Look.Green : Look.Back, () => { set(!on); Settings.Save(); ShowSettingsBody(); }); }
+
+        // ----- questions and notes on top of the page -----
+        void Cover(StackPanel c, string kind)
+        {
+            foreach (FrameworkElement e in c.Children) e.HorizontalAlignment = HorizontalAlignment.Center;
+            over.Children.Clear(); over.Tag = kind; over.Children.Add(new Border { Background = Brushes.Black, Opacity = 0.5 });
+            over.Children.Add(new Border { Background = Look.Back, CornerRadius = new CornerRadius(26), Padding = new Thickness(34, 28, 34, 26), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 500, MinWidth = 320, Child = c });
+            KeyboardNavigation.SetTabNavigation(over, KeyboardNavigationMode.Cycle); page.IsEnabled = false;
+        }
+        void CloseAsk() { over.Children.Clear(); over.Tag = null; page.IsEnabled = true; }
+        public Action Yes;      // the open question's main button, for the tests
+        void Confirm(string title, string body, string yes, Action go)
+        {
+            var b = Look.Wrap(Look.T(body, 15, Look.Soft, false, 8)); b.TextAlignment = TextAlignment.Center; var t = Look.Wrap(Look.T(title, 22, Look.Text, true)); t.TextAlignment = TextAlignment.Center;
+            Yes = () => { CloseAsk(); go(); }; var no = Look.Quiet("Cancel", CloseAsk);
+            Cover(Look.Col(t, b, Look.Gap(Look.Row(Look.Gap(no, 0, 0, 10), Look.Bold(yes, () => Yes())), 0, 22)), "ask"); no.Focus();
+        }
+        public void Toast(string s)
+        {
+            if (over.Tag != null) return; over.Children.Clear();
+            var t = new Border { Background = Look.Strong, CornerRadius = new CornerRadius(20), Padding = new Thickness(22, 12, 22, 12), Margin = new Thickness(30), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Center, IsHitTestVisible = false, Child = Look.Wrap(Look.T(s, 15, Look.OnStrong, true)) };
+            over.Children.Add(t); var a = new DoubleAnimation(0, new Duration(TimeSpan.FromMilliseconds(300))) { BeginTime = TimeSpan.FromSeconds(6) }; a.Completed += (x, e) => over.Children.Remove(t); t.BeginAnimation(OpacityProperty, a);
+        }
+    }
+}

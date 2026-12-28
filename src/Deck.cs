@@ -1,0 +1,341 @@
+// The swipe page: one photo or video at a time.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace Declutr
+{
+    /// <summary>One photo or video with rounded corners that can be dragged, tilted and thrown.</summary>
+    class Card : Grid
+    {
+        public readonly Item Item;
+        public Video Player;
+        public bool Failed;
+        readonly Image picture = new Image { Stretch = Stretch.Fill };
+        readonly TextBlock note;
+        public readonly TranslateTransform Move = new TranslateTransform();
+        public readonly RotateTransform Tilt = new RotateTransform();
+        readonly Border stamp; readonly TextBlock stampText;
+        double aspect = 4 / 3.0, natural; Size room = new Size(800, 600);
+        public event Action Playing;
+
+        public Card(Item item, Pictures pics, Func<bool> wanted)
+        {
+            Item = item; Background = Look.Panel; HorizontalAlignment = HorizontalAlignment.Center; VerticalAlignment = VerticalAlignment.Center;
+            RenderTransformOrigin = new Point(0.5, 0.9);
+            var g = new TransformGroup(); g.Children.Add(Tilt); g.Children.Add(Move); RenderTransform = g;
+            RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
+            note = Look.Wrap(Look.T("", 15, Look.Soft)); note.TextAlignment = TextAlignment.Center; note.HorizontalAlignment = HorizontalAlignment.Center; note.VerticalAlignment = VerticalAlignment.Center; note.Margin = new Thickness(24);
+            stampText = Look.T("", 26, Look.Ink, true);
+            stamp = new Border { Child = stampText, CornerRadius = new CornerRadius(14), BorderBrush = Look.Ink, BorderThickness = new Thickness(3), Padding = new Thickness(18, 6, 18, 8), Margin = new Thickness(24), VerticalAlignment = VerticalAlignment.Top, Opacity = 0, IsHitTestVisible = false };
+            Children.Add(note); Children.Add(picture); Children.Add(stamp);
+            Fit(room);
+            pics.Get(item, Pictures.Card, b =>
+            {
+                if (b == null) { if (Player == null || Player.W == 0) Fail(); return; }
+                picture.Source = b; natural = Math.Max(b.PixelWidth, b.PixelHeight); if (Player == null || Player.W == 0) { aspect = b.PixelWidth / (double)b.PixelHeight; Fit(room); }
+            }, wanted);
+        }
+
+        void Fail()
+        {
+            Failed = true;
+            note.Text = Item.Missing ? "This file isn't there any more." : Item.Video ? "No preview for this video yet." : "Windows can't show this file. You can still open it in another app.";
+        }
+
+        public void Fit(Size r)
+        {
+            room = r; if (r.Width < 40 || r.Height < 40) return;
+            double w = r.Width, h = w / aspect; if (h > r.Height) { h = r.Height; w = h * aspect; }
+            if (natural > 0 && natural < 500 && !Item.Video) { double most = natural * 2.5, now = Math.Max(w, h); if (now > most) { w *= most / now; h *= most / now; } }
+            Width = Math.Max(w, 60); Height = Math.Max(h, 60);
+            Clip = new RectangleGeometry(new Rect(0, 0, Width, Height), 22, 22);
+        }
+
+        public void Play(bool muted, bool start)
+        {
+            if (Player != null) return;
+            var p = Player = new Video(Item.Path, muted, start) { Visibility = Visibility.Hidden };
+            p.Ready += () => { if (Player != p) return; aspect = p.W / (double)p.H; note.Text = ""; Failed = false; Fit(room); still = true; See(); if (Playing != null) Playing(); };
+            p.Failed += () => { if (Player != p) return; Failed = true; note.Text = "Windows can't play this video here. You can still open it in another app."; Close(); if (Playing != null) Playing(); };
+            Children.Insert(2, p); p.Visibility = Visibility.Visible; still = false; p.Width = p.Height = 1;
+        }
+        bool still, moving;
+        /// <summary>The video shows only while the card lies still; a moving card shows its picture.</summary>
+        void See() { if (Player == null || !still) return; Player.Width = Player.Height = double.NaN; Player.Visibility = moving ? Visibility.Hidden : Visibility.Visible; }
+
+        /// <summary>Lets go of the file, so that it can be moved.</summary>
+        public void Close() { if (Player == null) return; var p = Player; Player = null; p.Close(); Children.Remove(p); p.Dispose(); }
+
+        public void Stamp(string s, Brush color, double strength, HorizontalAlignment side)
+        {
+            stampText.Text = s; stamp.Background = color; stamp.Opacity = Math.Max(0, Math.Min(1, strength)); stamp.HorizontalAlignment = side;
+        }
+
+        public void Glide(double x, double y, double tilt, int ms, Action then)
+        {
+            moving = true; See();
+            var ease = new QuadraticEase { EasingMode = then == null ? EasingMode.EaseOut : EasingMode.EaseIn };
+            var d = new Duration(TimeSpan.FromMilliseconds(ms));
+            var a = new DoubleAnimation(x, d) { EasingFunction = ease };
+            int mine = ++glide; a.Completed += (s, e) => { if (then != null) then(); else if (mine == glide) { moving = false; See(); } };
+            Move.BeginAnimation(TranslateTransform.XProperty, a);
+            Move.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(y, d) { EasingFunction = ease });
+            Tilt.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(tilt, d) { EasingFunction = ease });
+        }
+        int glide;
+        public void Hold(double x, double y, double tilt)
+        {
+            glide++; moving = Math.Abs(x) + Math.Abs(y) > 4; See();
+            Move.BeginAnimation(TranslateTransform.XProperty, null); Move.BeginAnimation(TranslateTransform.YProperty, null); Tilt.BeginAnimation(RotateTransform.AngleProperty, null);
+            Move.X = x; Move.Y = y; Tilt.Angle = tilt;
+        }
+    }
+
+    class Deck : Grid
+    {
+        struct Past { public Item Item; public Status Before; }
+        readonly MainWindow app; readonly string title; readonly Func<Item, bool> belongs; readonly bool later;
+        List<Item> queue; readonly Stack<Past> past = new Stack<Past>();
+        int pos; Order order;
+        Card now, next;
+        readonly Grid stage = new Grid { ClipToBounds = false, Background = Brushes.Transparent };
+        readonly TextBlock name, facts, place, clock, orderText, sound;
+        readonly Slider seek; readonly Grid player; readonly Button undo, bin;
+        readonly DispatcherTimer tick, wait;
+        bool seeking, paused, dragging; Point from;
+
+        public Item Current { get { return pos < queue.Count ? queue[pos] : null; } }
+        public Card Showing { get { return now; } }
+        public int Left { get { return queue.Count - pos; } }
+
+        public Deck(MainWindow app, string title, Func<Item, bool> belongs, Order order, bool later = false)
+        {
+            this.app = app; this.title = title; this.belongs = belongs; this.order = order; this.later = later;
+            foreach (var h in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto, GridLength.Auto }) RowDefinitions.Add(new RowDefinition { Height = h });
+            queue = Fresh();
+
+            // top: back, where we are, order, bin
+            var top = Look.Gap(new DockPanel(), 24, 16, 24, 8);
+            var back = Look.Round(Look.IBack, "Back (Esc)", app.Home, false); DockPanel.SetDock(back, Dock.Left); top.Children.Add(back);
+            bin = Look.Btn(null, Look.Pink, app.ShowBin, 20, null, false, "Open the Bin"); DockPanel.SetDock(bin, Dock.Right); top.Children.Add(bin);
+            orderText = Look.T("", 14, Look.Text, true);
+            var ob = Look.Gap(Look.Btn(orderText, Look.Panel, NextOrder, 20, null, false, "Change the order"), 0, 0, 10); DockPanel.SetDock(ob, Dock.Right); top.Children.Add(ob);
+            place = Look.T("", 13, Look.Soft);
+            var where = Look.Gap(Look.Col(Look.T(title, 18, Look.Text, true), place), 16, 2); top.Children.Add(where);
+            Children.Add(Look.At(top, 0));
+
+            Children.Add(Look.At(Look.Gap(stage, 40, 6, 40, 8), 1));
+            name = Look.T("", 15, Look.Text, true); name.TextAlignment = TextAlignment.Center;
+            facts = Look.T("", 13, Look.Soft, false, 2); facts.TextAlignment = TextAlignment.Center;
+            Children.Add(Look.At(Look.Gap(Look.Col(name, facts), 40, 2, 40, 6), 2));
+
+            // video controls
+            player = Look.Gap(new Grid { MaxWidth = 720, Visibility = Visibility.Hidden, Height = 30 }, 40, 0, 40, 4);
+            player.ColumnDefinitions.Add(new ColumnDefinition()); player.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); player.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            seek = new Slider { Focusable = false, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, Maximum = 1 };
+            seek.PreviewMouseLeftButtonDown += (s, e) => seeking = true;
+            seek.PreviewMouseLeftButtonUp += (s, e) => { seeking = false; Seek(seek.Value); };
+            seek.ValueChanged += (s, e) => { if (seeking) Seek(seek.Value); };
+            clock = Look.Gap(Look.T("", 13, Look.Soft), 12, 0, 12); clock.VerticalAlignment = VerticalAlignment.Center;
+            sound = Look.T("", 13, Look.Text, true);
+            player.Children.Add(seek); player.Children.Add(Look.At(clock, 0, 1)); player.Children.Add(Look.At(Look.Btn(sound, Look.Panel, ToggleMute, 14, new Thickness(12, 3, 12, 3), false), 0, 2));
+            Children.Add(Look.At(player, 3));
+
+            // the choices
+            undo = Choice("Undo", Look.IUndo, Look.Panel, Look.Text, Act.Undo, Undo);
+            var b1 = Choice("Bin", Look.IBin, Look.Pink, Look.Ink, Act.Bin, () => Decide(Status.Bin));
+            var b2 = Choice("Later", Look.ISave, Look.Lilac, Look.Ink, Act.Later, () => Decide(Status.Later));
+            var b3 = Choice("Keep", Look.ICheck, Look.Green, Look.Ink, Act.Keep, () => Decide(Status.Keep));
+            var line = app.Settings.Mirrored ? Look.Row(undo, b3, b2, b1) : Look.Row(undo, b1, b2, b3);
+            line.HorizontalAlignment = HorizontalAlignment.Center;
+            Children.Add(Look.At(Look.Gap(line, 0, 4, 0, 20), 4));
+
+            tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; tick.Tick += (s, e) => Tick();
+            wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) }; wait.Tick += (s, e) => { wait.Stop(); StartVideo(); };
+            stage.SizeChanged += (s, e) => { if (now != null) now.Fit(Room()); if (next != null) next.Fit(Room()); };
+            stage.MouseLeftButtonDown += Down; stage.MouseMove += Drag; stage.MouseLeftButtonUp += Up; stage.LostMouseCapture += (s, e) => Release();
+            Loaded += (s, e) => { tick.Start(); }; Unloaded += (s, e) => Leave();
+            Show(null);
+        }
+
+        List<Item> Fresh() { return Sorted.By(app.Items().Where(i => !i.Missing && belongs(i) && i.Status == (later ? Status.Later : Status.None)), order); }
+
+        /// <summary>The scan found more, or the order changed. What is on screen and what was swiped stays.</summary>
+        public void Refill(bool keepCurrent)
+        {
+            var head = queue.Take(pos + (keepCurrent && Current != null ? 1 : 0)).ToList(); var had = new HashSet<Item>(head);
+            queue = head; queue.AddRange(Fresh().Where(i => !had.Contains(i)));
+            if (keepCurrent && now != null) { Discard(next); next = null; Prepare(); Words(); } else { Discard(now); now = null; Show(null); }
+        }
+        void NextOrder() { order = (Order)(((int)order + 1) % 4); Refill(false); }
+
+        Button Choice(string s, string icon, Brush back, Brush ink, Act act, Action go)
+        {
+            var key = Look.T(MainWindow.KeyName(app.Settings.Keys[act]), 14, ink); key.Opacity = 0.65; key.HorizontalAlignment = HorizontalAlignment.Center;
+            var i = Look.Icon(icon, 20, ink); i.HorizontalAlignment = HorizontalAlignment.Center;
+            var t = Look.T(s, 15, ink, true, 4); t.HorizontalAlignment = HorizontalAlignment.Center;
+            var b = Look.Btn(Look.Col(i, t, key), back, go, 20, new Thickness(10, 8, 10, 8), false, s); b.ToolTip = null;
+            b.Width = act == Act.Undo ? 96 : 150; b.Margin = new Thickness(6, 0, 6, 0); return b;
+        }
+
+        Size Room() { return new Size(Math.Max(0, stage.ActualWidth), Math.Max(0, stage.ActualHeight)); }
+        Card Make(Item i) { Card c = null; bool alive = true; c = new Card(i, app.Pics, () => alive); c.Unloaded += (s, e) => alive = false; c.Fit(Room()); return c; }
+        void Discard(Card c) { if (c == null) return; c.Close(); stage.Children.Remove(c); }
+
+        void Show(Card entering)
+        {
+            wait.Stop(); paused = !app.Settings.AutoPlay;
+            if (Current != null)
+            {
+                if (now == null) { now = entering ?? Make(Current); if (now.Parent == null) stage.Children.Add(now); }
+                now.Opacity = 1; now.IsHitTestVisible = true; Panel.SetZIndex(now, 1);
+                now.Playing += Words;
+                if (now.Item.Video) wait.Start();
+            }
+            Prepare(); Words();
+            if (Current == null) Finished();
+        }
+
+        void Prepare()
+        {
+            if (next == null && pos + 1 < queue.Count)
+            {
+                next = Make(queue[pos + 1]); next.Opacity = 0; next.IsHitTestVisible = false; Panel.SetZIndex(next, 0); stage.Children.Insert(0, next);
+            }
+            for (int n = 2; n <= 3 && pos + n < queue.Count; n++) { var i = queue[pos + n]; app.Pics.Get(i, Pictures.Card, b => { }, () => { int at = pos; return at < queue.Count && queue.Skip(at).Take(5).Contains(i); }, true); }
+        }
+
+        void Words()
+        {
+            var i = Current; undo.IsEnabled = past.Count > 0; orderText.Text = order == Order.Biggest ? "Biggest first" : order == Order.Newest ? "Newest first" : order == Order.Oldest ? "Oldest first" : "Shuffled";
+            int n; long size; app.Total(x => x.Status == Status.Bin, out n, out size);
+            bin.Content = Look.T(n == 0 ? "Bin is empty" : "Bin: " + n.ToString("N0") + ", " + Say.Bytes(size), 14, Look.Ink, true);
+            place.Text = i == null ? "" : (pos + 1).ToString("N0") + " of " + queue.Count.ToString("N0") + (app.Scan.Done ? "" : ", still looking for more");
+            name.Text = i == null ? "" : i.Name; name.ToolTip = i == null ? null : i.Path;
+            facts.Text = i == null ? "" : Say.Bytes(i.Size) + "   ·   " + i.Taken.ToString("d MMM yyyy") + "   ·   " + app.Short(i.Folder);
+            sound.Text = app.Settings.Muted ? "Sound off" : "Sound on";
+            player.Visibility = now != null && now.Player != null ? Visibility.Visible : Visibility.Hidden;
+        }
+
+        void Finished()
+        {
+            stage.Children.Clear(); now = next = null;
+            int n; long size; app.Total(x => x.Status == Status.Bin, out n, out size);
+            var c = Look.Col(Look.T(past.Count == 0 ? "Nothing to swipe here" : "All done here", 32, Look.Text, true),
+                Look.T(past.Count == 0 ? (app.Scan.Done ? "Every file here already has a choice." : "Still looking through the folder.") : "You swiped " + Say.Files(past.Count) + ".", 16, Look.Soft, false, 6));
+            if (n > 0) c.Children.Add(Look.Gap(Look.Bold("Look at the Bin (" + Say.Bytes(size) + ")", app.ShowBin), 0, 22));
+            c.Children.Add(Look.Gap(Look.Quiet("Back to the start", app.Home), 0, 10));
+            foreach (FrameworkElement e in c.Children) e.HorizontalAlignment = HorizontalAlignment.Center;
+            c.VerticalAlignment = VerticalAlignment.Center; stage.Children.Add(c);
+        }
+
+        public void Decide(Status s)
+        {
+            var i = Current; if (i == null || now == null) return;
+            if (!i.Missing) { past.Push(new Past { Item = i, Before = i.Status }); app.Store.Set(i, s); }
+            else queue.RemoveAt(pos--);
+            var gone = now; gone.Playing -= Words; gone.Close(); gone.IsHitTestVisible = false; Panel.SetZIndex(gone, 2);
+            double w = Math.Max(600, ActualWidth), side = Side(s);
+            string says; Brush color; Label(s, out says, out color);
+            gone.Stamp(says, color, 1, side < 0 ? HorizontalAlignment.Right : side > 0 ? HorizontalAlignment.Left : HorizontalAlignment.Center);
+            gone.Glide(side * w, s == Status.Later ? -Math.Max(500, ActualHeight) : gone.Move.Y + 40, side * 16, 230, () => stage.Children.Remove(gone));
+            dragging = false; if (stage.IsMouseCaptured) stage.ReleaseMouseCapture();
+            pos++; now = null; var up = next; next = null; Show(up);
+        }
+        int Side(Status s) { return s == Status.Later ? 0 : (s == Status.Bin) != app.Settings.Mirrored ? -1 : 1; }
+        static void Label(Status s, out string t, out Brush b) { t = s == Status.Bin ? "Bin" : s == Status.Keep ? "Keep" : "Later"; b = s == Status.Bin ? Look.Pink : s == Status.Keep ? Look.Green : Look.Lilac; }
+
+        public void Undo()
+        {
+            if (past.Count == 0) return;
+            var p = past.Pop(); var was = p.Item.Status;
+            if (was != Status.Gone) app.Store.Set(p.Item, p.Before);
+            Discard(now); Discard(next); now = next = null; stage.Children.Clear(); pos--;
+            Show(null);
+            if (now != null) { int side = Side(was == Status.Gone ? Status.Bin : was); now.Hold(side * 500, side == 0 ? -400 : 0, side * 10); now.Glide(0, 0, 0, 220, null); }
+        }
+
+        // ----- dragging -----
+        void Down(object s, MouseButtonEventArgs e)
+        {
+            if (now == null || !now.IsMouseOver) return;
+            from = e.GetPosition(stage); dragging = true; stage.CaptureMouse(); now.Hold(0, 0, 0);
+        }
+        void Drag(object s, MouseEventArgs e)
+        {
+            if (!dragging || now == null) return;
+            var v = e.GetPosition(stage) - from; now.Hold(v.X, v.Y, Math.Max(-18, Math.Min(18, v.X / 28)));
+            Status to; double how = Aim(v, out to); string t; Brush b; Label(to, out t, out b);
+            now.Stamp(t, b, how, to == Status.Later ? HorizontalAlignment.Center : v.X < 0 ? HorizontalAlignment.Right : HorizontalAlignment.Left);
+        }
+        double Aim(Vector v, out Status to)
+        {
+            if (-v.Y > Math.Abs(v.X)) { to = Status.Later; return -v.Y / 130; }
+            to = (v.X < 0) != app.Settings.Mirrored ? Status.Bin : Status.Keep; return Math.Abs(v.X) / 130;
+        }
+        void Up(object s, MouseButtonEventArgs e)
+        {
+            if (!dragging || now == null) return;
+            var v = e.GetPosition(stage) - from; dragging = false; stage.ReleaseMouseCapture();
+            Status to; if (Aim(v, out to) >= 1) { Decide(to); return; }
+            if (v.Length < 5) TogglePlay();
+            Settle();
+        }
+        void Release() { if (dragging) { dragging = false; Settle(); } }
+        void Settle() { if (now != null) { now.Stamp("", Look.Pink, 0, HorizontalAlignment.Center); now.Glide(0, 0, 0, 160, null); } }
+
+        // ----- video -----
+        void StartVideo() { if (now != null && now.Item.Video && !now.Item.Missing && now.Player == null && IsLoaded) { now.Play(app.Settings.Muted, !paused); Words(); } }
+        void TogglePlay()
+        {
+            if (now == null || !now.Item.Video) return;
+            paused = !paused; if (now.Player == null) { StartVideo(); return; }
+            if (paused) now.Player.Pause(); else now.Player.Play();
+        }
+        void ToggleMute() { app.Settings.Muted = !app.Settings.Muted; app.Settings.Save(); if (now != null && now.Player != null) now.Player.Muted = app.Settings.Muted; Words(); }
+        void Seek(double part) { if (now != null && now.Player != null) now.Player.Position = TimeSpan.FromSeconds(now.Player.Length.TotalSeconds * part); }
+        void Tick()
+        {
+            if (now == null || now.Player == null || now.Player.W == 0) return;
+            var all = now.Player.Length; var at = now.Player.Position; clock.Text = Say.Time(at) + " / " + Say.Time(all);
+            if (!seeking && all.TotalSeconds > 0) seek.Value = at.TotalSeconds / all.TotalSeconds;
+        }
+
+        void OpenOutside(bool folder)
+        {
+            var i = Current; if (i == null || !File.Exists(i.Path)) return;
+            if (now != null && now.Player != null) { paused = true; now.Player.Pause(); }
+            try { if (folder) Process.Start("explorer.exe", "/select,\"" + i.Path + "\""); else Process.Start(i.Path); }
+            catch (System.ComponentModel.Win32Exception) { app.Toast("No app on this PC opens this kind of file."); }
+        }
+
+        public bool Press(Key k, bool held, bool ctrl)
+        {
+            if (ctrl) { if (k == Key.Z && !held) { Undo(); return true; } return false; }
+            foreach (var a in app.Settings.Keys) if (a.Value == k)
+            {
+                if (held) return true;          // holding a key down must not swipe a whole folder away
+                switch (a.Key)
+                {
+                    case Act.Bin: Decide(Status.Bin); break; case Act.Keep: Decide(Status.Keep); break; case Act.Later: Decide(Status.Later); break;
+                    case Act.Undo: Undo(); break; case Act.Play: TogglePlay(); break; case Act.Mute: ToggleMute(); break;
+                    case Act.Open: OpenOutside(false); break; case Act.Show: OpenOutside(true); break;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        public void Leave() { tick.Stop(); wait.Stop(); if (now != null) now.Close(); if (next != null) next.Close(); }
+    }
+}

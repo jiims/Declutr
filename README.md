@@ -1,0 +1,52 @@
+# Declutr
+
+A free photo and video cleaner for Windows. Choose any folder, and Declutr shows what is in it one at a time, the biggest first: **left to bin, right to keep, up to save for later**. Use the arrow keys, your own keys, the mouse or a touch screen.
+
+Nothing moves while you swipe. When you empty the Bin, your files go to the Windows Recycle Bin, where you can still get them back.
+
+## Start
+
+Double-click `Declutr.exe`. There is nothing to install. It works on 64-bit Windows 10 and 11.
+
+If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few seconds and uses the compiler that is already part of Windows. If Windows says "Windows protected your PC", that is because the app isn't signed.
+
+## What it does
+
+- Biggest first, newest, oldest or shuffled
+- Videos, photos, screenshots, months or a single folder
+- Exact copies: finds files that are the same byte for byte, and always leaves one
+- Saved for later, undo for every swipe, and choices that are remembered when you come back
+- Videos play right on the card
+- Light and dark
+
+| Key | Does | |
+|---|---|---|
+| ← | Bin | All of these can be changed in Settings. |
+| → | Keep | |
+| ↑ | Save for later | |
+| ↓ or Ctrl+Z | Undo | Ctrl+Z always works. |
+| Space, M | Play or pause, sound | |
+| Enter, E | Open in another app, show in its folder | |
+| Esc | Back | |
+
+## How it keeps your files safe
+
+- It has no way to erase a file for good. If Windows would erase a file instead of recycling it (a USB stick, a file too big for the Recycle Bin, a very long path), the file stays where it is and the Bin says why. Some of those can go to a folder called `_Swiped to delete` instead.
+- It stops when the Recycle Bin is full, because Windows would otherwise erase the oldest things in it.
+- A file that changed after you swiped it is left alone.
+- It never goes online. Files that are only in the cloud (OneDrive) are skipped, so nothing is downloaded either.
+- It skips hidden files, shortcuts and linked folders.
+
+Your choices and settings are in the `data` folder next to the app.
+
+## Which files it can show
+
+JPG, PNG, GIF (the first frame), BMP, WebP, TIFF, HEIC, AVIF and camera raw, and MP4, MOV, MKV, AVI, WMV, WebM and more. Some, such as HEIC and HEVC, need Microsoft's free or paid extension from the Microsoft Store. A file that Windows can't show can still be swiped or opened in another app.
+
+## Tests
+
+`tests\test.bat <new work folder>` makes dummy photos and videos and tests the app on them. It needs Python with Pillow, and ffmpeg. A few dummy files end up in your Recycle Bin.
+
+## Licence
+
+MIT. See `LICENSE`. The font is [Host Grotesk](https://github.com/Element-Type/HostGrotesk), under the SIL Open Font License in `fonts/OFL.txt`.

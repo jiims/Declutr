@@ -1,0 +1,20 @@
+@echo off
+rem Usage: test.bat <new work folder>   Makes dummy files there and tests the app on them, never on real ones.
+setlocal
+cd /d "%~dp0.."
+set NET=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319
+set REFS=/r:System.dll /r:System.Drawing.dll /r:System.Core.dll /r:System.Xaml.dll /r:"%NET%\WPF\WindowsBase.dll" /r:"%NET%\WPF\PresentationCore.dll" /r:"%NET%\WPF\PresentationFramework.dll" /resource:fonts\HostGrotesk-Medium.ttf,HostGrotesk-Medium.ttf /resource:fonts\HostGrotesk-Bold.ttf,HostGrotesk-Bold.ttf /resource:fonts\OFL.txt,OFL.txt
+if "%~1"=="" (echo Give a work folder. & exit /b 1)
+if not exist "%~1" mkdir "%~1"
+"%NET%\csc.exe" /nologo /codepage:65001 /main:Declutr.Tests /target:exe /platform:x64 /out:"%~1\tests.exe" /win32manifest:app.manifest %REFS% src\*.cs tests\Tests.cs || exit /b 1
+rem The four parts don't share any files, so they run side by side.
+start "" /b cmd /c "python tests\make_dummies.py "%~1\media2" && "%~1\tests.exe" "%~1\media2" "%~1\data2" "%~1\shots" screens > "%~1\screens.txt" 2>&1 & echo done>> "%~1\screens.txt""
+start "" /b cmd /c "python tests\make_many.py "%~1\many" 40000 && "%~1\tests.exe" "%~1\many" "%~1\data3" "%~1\shots" speed > "%~1\speed.txt" 2>&1 & echo done>> "%~1\speed.txt""
+start "" /b cmd /c "python tests\make_dummies.py "%~1\media4" && "%~1\tests.exe" "%~1\media4" "%~1\data4" "%~1\shots-videos" videos > "%~1\videos.txt" 2>&1 & echo done>> "%~1\videos.txt""
+python tests\make_dummies.py "%~1\media" && "%~1\tests.exe" "%~1\media" "%~1\data" "%~1\shots"
+:wait
+ping -n 2 127.0.0.1 >nul
+findstr /b done "%~1\screens.txt" >nul 2>&1 || goto wait
+findstr /b done "%~1\speed.txt" >nul 2>&1 || goto wait
+findstr /b done "%~1\videos.txt" >nul 2>&1 || goto wait
+type "%~1\videos.txt" & type "%~1\screens.txt" & type "%~1\speed.txt"

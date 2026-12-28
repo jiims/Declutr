@@ -1,0 +1,439 @@
+// Everything that isn't on screen: finding files, remembering choices, settings, exact copies.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Input;
+
+namespace Declutr
+{
+    enum Status { None, Keep, Bin, Later, Gone }
+
+    class Item
+    {
+        public string Path;
+        public long Size;
+        public DateTime Written;      // UTC
+        public DateTime Taken;        // local, the best guess without opening the file
+        public bool Video, Screenshot;
+        public Status Status;
+        public bool Missing;
+        public string Problem;        // why the last "Empty Bin" left it here
+        public string Name { get { return System.IO.Path.GetFileName(Path); } }
+        public string Folder { get { return System.IO.Path.GetDirectoryName(Path); } }
+    }
+
+    static class Media
+    {
+        static readonly HashSet<string> Photos = Set(".jpg .jpeg .jpe .jfif .png .gif .bmp .webp .heic .heif .avif .tif .tiff .dng .cr2 .cr3 .nef .arw .orf .rw2 .raf");
+        static readonly HashSet<string> Videos = Set(".mp4 .mov .m4v .avi .mkv .wmv .webm .mpg .mpeg .3gp .3g2 .mts .m2ts .flv .insv .360");
+        // Formats that Windows itself draws better than we can (rotation, camera raw).
+        static readonly HashSet<string> ShellDraws = Set(".heic .heif .avif .dng .cr2 .cr3 .nef .arw .orf .rw2 .raf");
+        static HashSet<string> Set(string s) { return new HashSet<string>(s.Split(' '), StringComparer.OrdinalIgnoreCase); }
+
+        public static bool IsPhoto(string path) { return Photos.Contains(Path.GetExtension(path)); }
+        public static bool IsVideo(string path) { return Videos.Contains(Path.GetExtension(path)); }
+        public static bool NeedsShell(string path) { return ShellDraws.Contains(Path.GetExtension(path)); }
+
+        static readonly Regex Shot = new Regex(@"screen[ _-]?shot|screen[ _-]?capture|\\screenshots?\\", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        public static bool IsScreenshot(string path) { return Shot.IsMatch(path); }
+
+        static readonly Regex Digits = new Regex(@"(?<!\d)(\d{4})[-_.]?(\d{2})[-_.]?(\d{2})(?!\d{3})|(?<!\d)(\d{2})[-_.]?(\d{2})[-_.]?(\d{4})(?!\d)", RegexOptions.Compiled);
+
+        /// <summary>The date in the file's name if there is one, otherwise the date the file was last changed.</summary>
+        public static DateTime DateOf(string name, DateTime written)
+        {
+            foreach (Match m in Digits.Matches(name))
+            {
+                DateTime best = DateTime.MinValue;
+                if (m.Groups[1].Success)
+                {
+                    best = Date(m.Groups[1].Value, m.Groups[2].Value, m.Groups[3].Value);
+                    // 24122025 also looks like year 2412: read it the other way round.
+                    if (best == DateTime.MinValue)
+                    {
+                        string all = m.Groups[1].Value + m.Groups[2].Value + m.Groups[3].Value;
+                        best = DayFirst(all.Substring(0, 2), all.Substring(2, 2), all.Substring(4), written);
+                    }
+                }
+                else best = DayFirst(m.Groups[4].Value, m.Groups[5].Value, m.Groups[6].Value, written);
+                if (best != DateTime.MinValue) return best;
+            }
+            return written;
+        }
+
+        static DateTime DayFirst(string a, string b, string year, DateTime near)
+        {
+            DateTime dm = Date(year, b, a), md = Date(year, a, b);
+            if (dm == DateTime.MinValue) return md;
+            if (md == DateTime.MinValue) return dm;
+            return Math.Abs((dm - near).TotalDays) <= Math.Abs((md - near).TotalDays) ? dm : md;
+        }
+
+        static DateTime Date(string y, string m, string d)
+        {
+            int yy = int.Parse(y), mm = int.Parse(m), dd = int.Parse(d);
+            if (yy < 1990 || yy > DateTime.Now.Year + 1 || mm < 1 || mm > 12 || dd < 1 || dd > DateTime.DaysInMonth(yy, mm)) return DateTime.MinValue;
+            return new DateTime(yy, mm, dd);
+        }
+    }
+
+    static class Say
+    {
+        public static string Bytes(long n)
+        {
+            if (n < 1024) return n + " B";
+            string[] unit = { "KB", "MB", "GB", "TB" };
+            double v = n / 1024.0; int i = 0;
+            while (v >= 999.5 && i < 3) { v /= 1024; i++; }
+            return v.ToString(v < 10 ? "0.0" : "0", CultureInfo.CurrentCulture) + " " + unit[i];
+        }
+        public static string Count(int n, string one, string many) { return n.ToString("N0") + " " + (n == 1 ? one : many); }
+        public static string Files(int n) { return Count(n, "file", "files"); }
+        public static string Time(TimeSpan t) { return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss"); }
+    }
+
+    /// <summary>Remembers every choice. One line is added per swipe, so a crash or power cut loses nothing.</summary>
+    class Store : IDisposable
+    {
+        class Row { public Status S; public long Size; public DateTime Written; }
+        readonly Dictionary<string, Row> rows = new Dictionary<string, Row>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, string> hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        readonly HashSet<DateTime> days = new HashSet<DateTime>();
+        readonly StreamWriter log, hashLog;
+        readonly object gate = new object();
+        public readonly string Dir;
+        public int Swipes { get; private set; }
+        public long EmptiedBytes { get; private set; }
+
+        public Store(string dir)
+        {
+            Dir = dir; Directory.CreateDirectory(dir);
+            string file = Path.Combine(dir, "choices.log"), hfile = Path.Combine(dir, "copies.log");
+            foreach (var p in Lines(file, 5)) Apply(p);
+            foreach (var p in Lines(hfile, 4)) hashes[p[3]] = p[0] + "\t" + p[1] + "\t" + p[2];
+            log = Open(file); hashLog = Open(hfile);
+        }
+
+        static IEnumerable<string[]> Lines(string file, int parts)
+        {
+            if (!File.Exists(file)) yield break;
+            foreach (string line in File.ReadLines(file, Encoding.UTF8))
+            {
+                var p = line.Split('\t');
+                if (p.Length == parts) yield return p;      // half a line after a power cut is skipped
+            }
+        }
+
+        static StreamWriter Open(string file)
+        {
+            var fs = new FileStream(file, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read);
+            bool cut = false;
+            if (fs.Length > 0) { fs.Seek(-1, SeekOrigin.End); cut = fs.ReadByte() != '\n'; }
+            fs.Seek(0, SeekOrigin.End);
+            var w = new StreamWriter(fs, new UTF8Encoding(false)); w.AutoFlush = true;
+            if (cut) w.WriteLine();
+            return w;
+        }
+
+        void Apply(string[] p)
+        {
+            long when, size, written; Status s;
+            if (!long.TryParse(p[0], out when) || !long.TryParse(p[2], out size) || !long.TryParse(p[3], out written)
+                || !Enum.TryParse(p[1], out s) || when < 0 || when > DateTime.MaxValue.Ticks || written < 0 || written > DateTime.MaxValue.Ticks) return;
+            Take(p[4], s, size, new DateTime(written, DateTimeKind.Utc), new DateTime(when));
+        }
+
+        void Take(string path, Status s, long size, DateTime written, DateTime when)
+        {
+            if (s == Status.Gone) { EmptiedBytes += size; rows.Remove(path); return; }
+            if (s == Status.None) { rows.Remove(path); if (Swipes > 0) Swipes--; return; }
+            Swipes++; days.Add(when.Date);
+            rows[path] = new Row { S = s, Size = size, Written = written };
+        }
+
+        /// <summary>A choice only counts for the file it was made about: a changed or replaced file starts fresh.</summary>
+        public Status Of(Item i)
+        {
+            lock (gate)
+            {
+                Row r;
+                return rows.TryGetValue(i.Path, out r) && r.Size == i.Size && Same(r.Written, i.Written) ? r.S : Status.None;
+            }
+        }
+        public static bool Same(DateTime a, DateTime b) { return Math.Abs((a - b).TotalSeconds) <= 2; }
+
+        public void Set(Item i, Status s)
+        {
+            lock (gate)
+            {
+                DateTime now = DateTime.Now;
+                log.WriteLine(now.Ticks + "\t" + s + "\t" + i.Size + "\t" + i.Written.Ticks + "\t" + i.Path);
+                Take(i.Path, s, i.Size, i.Written, now);
+                i.Status = s;
+            }
+        }
+
+        public int Streak()
+        {
+            DateTime d = DateTime.Today; int n = 0;
+            if (!days.Contains(d)) d = d.AddDays(-1);
+            while (days.Contains(d)) { n++; d = d.AddDays(-1); }
+            return n;
+        }
+
+        public string Hash(Item i)
+        {
+            lock (gate)
+            {
+                string v; string head = i.Size + "\t" + i.Written.Ticks + "\t";
+                return hashes.TryGetValue(i.Path, out v) && v.StartsWith(head) ? v.Substring(head.Length) : null;
+            }
+        }
+        public void SetHash(Item i, string hash)
+        {
+            lock (gate)
+            {
+                string v = i.Size + "\t" + i.Written.Ticks + "\t" + hash;
+                hashes[i.Path] = v; hashLog.WriteLine(v + "\t" + i.Path);
+            }
+        }
+        public void Dispose() { log.Dispose(); hashLog.Dispose(); }
+    }
+
+    enum Act { Bin, Keep, Later, Undo, Play, Mute, Open, Show }
+
+    class Settings
+    {
+        public static readonly Dictionary<Act, Key> Defaults = new Dictionary<Act, Key> {
+            { Act.Bin, Key.Left }, { Act.Keep, Key.Right }, { Act.Later, Key.Up }, { Act.Undo, Key.Down },
+            { Act.Play, Key.Space }, { Act.Mute, Key.M }, { Act.Open, Key.Enter }, { Act.Show, Key.E } };
+
+        public Dictionary<Act, Key> Keys = new Dictionary<Act, Key>(Defaults);
+        public string Folder = "", Theme = "system";
+        public bool Muted = true, AutoPlay = true;
+        public List<string> Skip = new List<string>();
+        readonly string file;
+
+        public Settings(string dir)
+        {
+            file = Path.Combine(dir, "settings.txt");
+            if (!File.Exists(file)) return;
+            foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
+            {
+                int eq = line.IndexOf('='); if (eq < 1) continue;
+                string k = line.Substring(0, eq).Trim(), v = line.Substring(eq + 1).Trim();
+                Act a; Key key;
+                if (k == "folder") Folder = v;
+                else if (k == "theme") Theme = v;
+                else if (k == "muted") Muted = v == "yes";
+                else if (k == "autoplay") AutoPlay = v == "yes";
+                else if (k == "skip") { if (v != "") Skip.Add(v); }
+                else if (k.StartsWith("key.") && Enum.TryParse(k.Substring(4), out a) && Enum.TryParse(v, out key) && Allowed(key)) Keys[a] = key;
+            }
+            if (Keys.Values.Distinct().Count() != Keys.Count) Keys = new Dictionary<Act, Key>(Defaults);
+        }
+
+        public void Save()
+        {
+            var o = new List<string> { "folder=" + Folder, "theme=" + Theme, "muted=" + (Muted ? "yes" : "no"), "autoplay=" + (AutoPlay ? "yes" : "no") };
+            o.AddRange(Skip.Select(s => "skip=" + s));
+            o.AddRange(Keys.Select(k => "key." + k.Key + "=" + k.Value));
+            File.WriteAllLines(file, o, new UTF8Encoding(false));
+        }
+
+        public static bool Allowed(Key k)
+        {
+            switch (k)
+            {
+                case Key.None: case Key.Escape: case Key.System: case Key.LeftCtrl: case Key.RightCtrl: case Key.LeftShift: case Key.RightShift:
+                case Key.LeftAlt: case Key.RightAlt: case Key.LWin: case Key.RWin: case Key.ImeProcessed: case Key.DeadCharProcessed: return false;
+            }
+            return true;
+        }
+
+        /// <summary>Two actions never share a key: the action that had it gets the other one's old key.</summary>
+        public bool SetKey(Act a, Key k)
+        {
+            if (!Allowed(k)) return false;
+            foreach (Act other in Keys.Keys.ToList()) if (other != a && Keys[other] == k) Keys[other] = Keys[a];
+            Keys[a] = k;
+            return true;
+        }
+
+        /// <summary>When someone puts Keep on the left arrow and Bin on the right, dragging and the buttons turn round too.</summary>
+        public bool Mirrored { get { return Keys[Act.Keep] == Key.Left && Keys[Act.Bin] == Key.Right; } }
+    }
+
+    /// <summary>Walks a folder in the background. Items can be used while it is still going.</summary>
+    class Scanner
+    {
+        public const string PileName = "_Swiped to delete";
+        const int Offline = 0x1000, RecallOnOpen = 0x40000, RecallOnRead = 0x400000;
+        readonly List<Item> items = new List<Item>();
+        volatile bool stop, done;
+        public bool Done { get { return done; } }
+        public volatile int Unreadable, Online;
+        public readonly string Root;
+        Thread thread;
+
+        public Scanner(string root) { Root = root; }
+
+        public void Start(Store store, IEnumerable<string> skip)
+        {
+            var names = new HashSet<string>(skip, StringComparer.OrdinalIgnoreCase);
+            thread = new Thread(() => { try { Walk(store, names); } finally { done = true; } });
+            thread.IsBackground = true; thread.Start();
+        }
+        public void Stop() { stop = true; }
+        public void Wait() { thread.Join(); }
+        public List<Item> Snapshot() { lock (items) return new List<Item>(items); }
+
+        void Walk(Store store, HashSet<string> skip)
+        {
+            var todo = new Stack<DirectoryInfo>(); todo.Push(new DirectoryInfo(Root));
+            var found = new List<Item>();
+            while (todo.Count > 0 && !stop)
+            {
+                var dir = todo.Pop(); found.Clear();
+                try
+                {
+                    foreach (var e in dir.EnumerateFileSystemInfos())
+                    {
+                        if (stop) return;
+                        try
+                        {
+                            var at = e.Attributes; var sub = e as DirectoryInfo;
+                            if (sub != null)
+                            {
+                                bool hidden = (at & (FileAttributes.Hidden | FileAttributes.System)) != 0, link = (at & FileAttributes.ReparsePoint) != 0 && !IsCloud(at);
+                                if (!hidden && !link && sub.Name != PileName && !skip.Contains(sub.Name) && !skip.Contains(sub.FullName.TrimEnd('\\'))) todo.Push(sub);
+                                continue;
+                            }
+                            string path = e.FullName; bool video = Media.IsVideo(path);
+                            if (!video && !Media.IsPhoto(path)) continue;
+                            if ((at & (FileAttributes.Hidden | FileAttributes.System)) != 0 || e.Name.StartsWith("._")) continue;
+                            if (IsCloud(at)) { Online++; continue; }     // opening it would download it
+                            var f = (FileInfo)e;
+                            var i = new Item { Path = path, Size = f.Length, Written = f.LastWriteTimeUtc, Video = video };
+                            i.Taken = Media.DateOf(e.Name, i.Written.ToLocalTime());
+                            i.Screenshot = !video && Media.IsScreenshot(path);
+                            i.Status = store.Of(i);
+                            found.Add(i);
+                        }
+                        catch (IOException) { Unreadable++; }
+                    }
+                }
+                catch (UnauthorizedAccessException) { Unreadable++; }
+                catch (IOException) { Unreadable++; }
+                catch (System.Security.SecurityException) { Unreadable++; }
+                if (found.Count > 0) lock (items) items.AddRange(found);
+            }
+        }
+        static bool IsCloud(FileAttributes a) { return ((int)a & (Offline | RecallOnOpen | RecallOnRead)) != 0; }
+    }
+
+    enum Order { Biggest, Newest, Oldest, Shuffled }
+
+    static class Sorted
+    {
+        public static List<Item> By(IEnumerable<Item> items, Order o)
+        {
+            switch (o)
+            {
+                case Order.Newest: return items.OrderByDescending(i => i.Taken).ThenBy(i => i.Path).ToList();
+                case Order.Oldest: return items.OrderBy(i => i.Taken).ThenBy(i => i.Path).ToList();
+                case Order.Shuffled: var r = new Random(); return items.OrderBy(i => r.Next()).ToList();
+                default: return items.OrderByDescending(i => i.Size).ThenBy(i => i.Path).ToList();
+            }
+        }
+    }
+
+    /// <summary>Finds files that are the same byte for byte. Only files of equal size are ever read.</summary>
+    class Copies
+    {
+        public readonly List<List<Item>> Groups = new List<List<Item>>();   // lock it to read it
+        public volatile bool Done, Stop;
+        long read, total;
+        public double Progress { get { long t = Interlocked.Read(ref total); return t == 0 ? 0 : Math.Min(1, Interlocked.Read(ref read) / (double)t); } }
+
+        public void Start(List<Item> all, Store store)
+        {
+            var t = new Thread(() => { try { Run(all, store); } finally { Done = true; } });
+            t.IsBackground = true; t.Priority = ThreadPriority.BelowNormal; t.Start();
+        }
+
+        public void Run(List<Item> all, Store store)
+        {
+            var sizes = all.Where(i => i.Size > 0 && i.Status != Status.Gone).GroupBy(i => i.Size).Where(g => g.Count() > 1).OrderByDescending(g => g.Key).ToList();
+            total = sizes.Sum(g => g.Key * g.Count());
+            foreach (var g in sizes)
+            {
+                // A quick look at the start and end rules most of them out before a full read.
+                var maybe = g.GroupBy(i => store.Hash(i) != null ? "known" : Ends(i)).ToList();
+                var known = maybe.Where(m => m.Key == "known").SelectMany(m => m).ToList();
+                var rest = maybe.Where(m => m.Key != "known" && m.Key != null).SelectMany(m => (m.Count() > 1 || known.Count > 0) ? m.ToList() : new List<Item>()).ToList();
+                var same = new Dictionary<string, List<Item>>();
+                foreach (var i in known.Concat(rest))
+                {
+                    if (Stop) return;
+                    string h = store.Hash(i);
+                    if (h == null) { h = Full(i); if (h == null) continue; store.SetHash(i, h); }
+                    List<Item> l; if (!same.TryGetValue(h, out l)) same[h] = l = new List<Item>();
+                    l.Add(i);
+                }
+                foreach (var l in same.Values.Where(x => x.Count > 1))
+                    lock (Groups) Groups.Add(l.OrderBy(i => i.Status == Status.Keep ? 0 : 1).ThenBy(i => i.Written).ThenBy(i => i.Path.Length).ThenBy(i => i.Path).ToList());
+                Interlocked.Exchange(ref read, sizes.TakeWhile(x => x.Key >= g.Key).Sum(x => x.Key * x.Count()));
+            }
+        }
+
+        static FileStream Open(string p, FileOptions o) { return new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, o); }
+
+        static string Ends(Item i)
+        {
+            try
+            {
+                using (var f = Open(i.Path, FileOptions.RandomAccess)) using (var sha = new SHA256Cng())
+                {
+                    if (f.Length != i.Size) return null;
+                    var b = new byte[1 << 17]; int n = Fill(f, b, 0, 1 << 16);
+                    if (f.Length > 1 << 17) f.Seek(-(1 << 16), SeekOrigin.End);
+                    n += Fill(f, b, n, 1 << 16);
+                    return Convert.ToBase64String(sha.ComputeHash(b, 0, n));
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+        static int Fill(Stream f, byte[] b, int at, int want) { int n = 0, r; while (n < want && (r = f.Read(b, at + n, want - n)) > 0) n += r; return n; }
+
+        string Full(Item i)
+        {
+            try
+            {
+                using (var f = Open(i.Path, FileOptions.SequentialScan)) using (var sha = new SHA256Cng())
+                {
+                    var b = new byte[1 << 20]; int r; long n = 0;
+                    while ((r = f.Read(b, 0, b.Length)) > 0) { if (Stop) return null; sha.TransformBlock(b, 0, r, null, 0); n += r; Interlocked.Add(ref read, r); }
+                    sha.TransformFinalBlock(b, 0, 0);
+                    return n == i.Size ? Convert.ToBase64String(sha.Hash) : null;
+                }
+            }
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+        }
+
+        /// <summary>What can go: everything but one. If one is already in the Bin, another copy is the one that stays.</summary>
+        public static List<Item> Extras(List<Item> group)
+        {
+            var here = group.Where(i => i.Status != Status.Bin && i.Status != Status.Gone).ToList();
+            return here.Skip(1).Where(i => i.Status != Status.Keep).ToList();
+        }
+    }
+}
