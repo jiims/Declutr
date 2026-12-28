@@ -144,7 +144,7 @@ namespace Declutr
             Action bar = null; bar = () =>
             {
                 tools.Children.Clear();
-                var slider = new Slider { Minimum = Tiles.Smallest, Maximum = Tiles.Largest, Value = tiles.Size, Width = 170, Focusable = false, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, ToolTip = "Picture size (or Ctrl and the mouse wheel)" }; System.Windows.Automation.AutomationProperties.SetName(slider, "Picture size");
+                var slider = new Line { Minimum = Tiles.Smallest, Maximum = Tiles.Largest, Value = tiles.Size, Width = 170, ToolTip = "Picture size (or Ctrl and the mouse wheel)" }; System.Windows.Automation.AutomationProperties.SetName(slider, "Picture size");
                 slider.ValueChanged += (s, e) => { tiles.Size = e.NewValue; Settings.GridSize = (int)tiles.Size; }; tiles.Resized = v => slider.Value = v;
                 var size = Look.Row(Look.Gap(Look.Icon(Look.IPicture, 13, Look.Soft), 0, 0, 8), slider, Look.Gap(Look.Icon(Look.IPicture, 22, Look.Soft), 8)); size.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(size, Dock.Right); tools.Children.Add(size);
                 var orders = new[] { Order.Newest, Order.Oldest, Order.Biggest };

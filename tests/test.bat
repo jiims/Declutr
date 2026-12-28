@@ -7,7 +7,7 @@ set REFS=/r:System.dll /r:System.Drawing.dll /r:System.Core.dll /r:System.Runtim
 if "%~1"=="" (echo Give a work folder. & exit /b 1)
 if not exist "%~1" mkdir "%~1"
 "%NET%\csc.exe" /nologo /codepage:65001 /main:Declutr.Tests /target:exe /platform:x64 /out:"%~1\tests.exe" /win32manifest:app.manifest %REFS% src\*.cs tests\Tests.cs || exit /b 1
-rem The eight parts don't share any files, so they run side by side.
+rem The ten parts don't share any files, so they run side by side.
 start "" /b cmd /c "python tests\make_dummies.py "%~1\media2" && "%~1\tests.exe" "%~1\media2" "%~1\data2" "%~1\shots" screens > "%~1\screens.txt" 2>&1 & echo done>> "%~1\screens.txt""
 start "" /b cmd /c "python tests\make_many.py "%~1\many" 40000 && "%~1\tests.exe" "%~1\many" "%~1\data3" "%~1\shots" speed > "%~1\speed.txt" 2>&1 & echo done>> "%~1\speed.txt""
 start "" /b cmd /c "python tests\make_dummies.py "%~1\media4" && "%~1\tests.exe" "%~1\media4" "%~1\data4" "%~1\shots-videos" videos > "%~1\videos.txt" 2>&1 & echo done>> "%~1\videos.txt""
@@ -15,6 +15,8 @@ start "" /b cmd /c "python tests\make_big.py "%~1\big" && "%~1\tests.exe" "%~1\b
 start "" /b cmd /c ""%~1\tests.exe" "%~1" "%~1\data6" "%~1\shots-stats" stats > "%~1\stats.txt" 2>&1 & echo done>> "%~1\stats.txt""
 start "" /b cmd /c "python tests\make_dummies.py "%~1\media7" && "%~1\tests.exe" "%~1\media7" "%~1\data7" "%~1\shots-browse" browse > "%~1\browse.txt" 2>&1 & echo done>> "%~1\browse.txt""
 start "" /b cmd /c "python tests\make_photos.py "%~1\photos" 2000 && "%~1\tests.exe" "%~1\photos" "%~1\data8" "%~1\shots" full > "%~1\full.txt" 2>&1 & echo done>> "%~1\full.txt""
+start "" /b cmd /c "python tests\make_dummies.py "%~1\media9" && "%~1\tests.exe" "%~1\media9" "%~1\data9" "%~1\shots-bin" bin > "%~1\bin.txt" 2>&1 & echo done>> "%~1\bin.txt""
+start "" /b cmd /c "python tests\make_long.py "%~1\long" && "%~1\tests.exe" "%~1\long" "%~1\data10" "%~1\shots-time" time > "%~1\time.txt" 2>&1 & echo done>> "%~1\time.txt""
 python tests\make_dummies.py "%~1\media" && "%~1\tests.exe" "%~1\media" "%~1\data" "%~1\shots"
 if errorlevel 1 echo THE CORE PART FAILED
 :wait
@@ -25,5 +27,7 @@ findstr /b done "%~1\videos.txt" >nul 2>&1 || goto wait
 findstr /b done "%~1\shrink.txt" >nul 2>&1 || goto wait
 findstr /b done "%~1\browse.txt" >nul 2>&1 || goto wait
 findstr /b done "%~1\full.txt" >nul 2>&1 || goto wait
+findstr /b done "%~1\bin.txt" >nul 2>&1 || goto wait
+findstr /b done "%~1\time.txt" >nul 2>&1 || goto wait
 findstr /b done "%~1\stats.txt" >nul 2>&1 || goto wait
-type "%~1\full.txt" & type "%~1\browse.txt" & type "%~1\stats.txt" & type "%~1\shrink.txt" & type "%~1\videos.txt" & type "%~1\screens.txt" & type "%~1\speed.txt"
+type "%~1\time.txt" & type "%~1\bin.txt" & type "%~1\full.txt" & type "%~1\browse.txt" & type "%~1\stats.txt" & type "%~1\shrink.txt" & type "%~1\videos.txt" & type "%~1\screens.txt" & type "%~1\speed.txt"

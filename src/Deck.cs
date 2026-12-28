@@ -48,10 +48,11 @@ namespace Declutr
             }, wanted);
         }
 
+        string why;
         void Fail()
         {
             Failed = true;
-            note.Text = Item.Missing ? "This file isn't there any more." : Item.Video ? "No preview for this video yet." : "Windows can't show this file. You can still open it in another app.";
+            note.Text = why != null ? why : Item.Missing ? "This file isn't there any more." : Item.Video ? "No preview for this video yet." : "Windows can't show this file. You can still open it in another app.";
         }
 
         public void Fit(Size r)
@@ -69,7 +70,8 @@ namespace Declutr
             if (Player != null) return;
             var p = Player = new Video(Item.Path, set.Muted, set.Volume, start) { Visibility = Visibility.Hidden };
             p.Ready += () => { if (Player != p) return; aspect = p.W / (double)p.H; note.Text = ""; Failed = false; Fit(room); still = true; See(); if (Playing != null) Playing(); };
-            p.Failed += () => { if (Player != p) return; Failed = true; note.Text = "Windows can't play this video here. You can still open it in another app."; Close(); if (Playing != null) Playing(); };
+            p.Failed += () => { if (Player != p) return; Failed = true; note.Text = ""; Close(); if (Playing != null) Playing();
+                System.Threading.ThreadPool.QueueUserWorkItem(o => { string s = Media.WhyNot(Item.Path); Dispatcher.BeginInvoke(new Action(() => { note.Text = why = s; if (picture.Source != null) { picture.Opacity = 0.15; } })); }); };
             Children.Insert(2, p); p.Visibility = Visibility.Visible; still = false; p.Width = p.Height = 1;
         }
         bool still, moving, gifShown;
@@ -106,18 +108,54 @@ namespace Declutr
         }
     }
 
+    /// <summary>A slider that goes where you click, and can be dragged from there. Windows' own one keeps such clicks to itself.</summary>
+    class Line : Slider
+    {
+        public Action Moved, Done; public bool Held { get; private set; }
+        public Line() { Focusable = false; VerticalAlignment = VerticalAlignment.Center; }
+        public System.Windows.Controls.Primitives.Track Track { get { return GetTemplateChild("PART_Track") as System.Windows.Controls.Primitives.Track; } }
+        public void Down(Point p) { Held = true; To(p); }
+        public void To(Point p) { if (!Held || Track == null) return; double v = Track.ValueFromPoint(p); if (double.IsNaN(v) || double.IsInfinity(v)) return; Value = Math.Max(Minimum, Math.Min(Maximum, v)); if (Moved != null) Moved(); }
+        public void Up() { if (!Held) return; Held = false; if (Done != null) Done(); }
+        protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e) { e.Handled = true; if (Track == null) return; Down(e.GetPosition(Track)); if (!CaptureMouse()) Up(); }
+        protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (Held) To(e.GetPosition(Track)); }
+        protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e) { base.OnPreviewMouseLeftButtonUp(e); if (Held) { e.Handled = true; ReleaseMouseCapture(); Up(); } }
+        protected override void OnLostMouseCapture(MouseEventArgs e) { base.OnLostMouseCapture(e); Up(); }
+    }
+
+    /// <summary>What is under a playing video: the timeline, the time and the sound.</summary>
+    class PlayerBar : Grid
+    {
+        readonly Func<Video> player; readonly TextBlock clock = Look.Gap(Look.T("", 13, Look.Soft), 12, 0, 12); readonly DispatcherTimer tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
+        public readonly Line Seek = new Line { Maximum = 1 }; public readonly Sound Sound;
+        public PlayerBar(Settings set, Func<Video> player)
+        {
+            this.player = player; MaxWidth = 720; Height = 30; Sound = new Sound(set, player); clock.VerticalAlignment = VerticalAlignment.Center; System.Windows.Automation.AutomationProperties.SetName(Seek, "Place in the video");
+            ColumnDefinitions.Add(new ColumnDefinition()); ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            Children.Add(Seek); Children.Add(Look.At(clock, 0, 1)); Children.Add(Look.At(Sound, 0, 2));
+            // Stops just short of the end, where the video would start again.
+            Seek.Moved = () => { var p = player(); if (p == null || p.W == 0) return; double all = p.Length.TotalSeconds; p.Position = TimeSpan.FromSeconds(Math.Max(0, Math.Min(all - 0.3, all * Seek.Value))); Tick(); };
+            tick.Tick += (s, e) => Tick(); Loaded += (s, e) => tick.Start(); Unloaded += (s, e) => tick.Stop();
+        }
+        public void Tick()
+        {
+            var p = player(); if (p == null || p.W == 0) { if (!Seek.Held) Seek.Value = 0; clock.Text = ""; return; }
+            var all = p.Length; var at = p.Position; clock.Text = Say.Time(at) + " / " + Say.Time(all); if (!Seek.Held && all.TotalSeconds > 0) Seek.Value = at.TotalSeconds / all.TotalSeconds;
+        }
+    }
+
     /// <summary>The sound button with the volume beside it. All the way down is the same as off, and turning it on again brings the old level back.</summary>
     class Sound : StackPanel
     {
         readonly Settings set; readonly Func<Video> player; readonly TextBlock text = Look.T("", 13, Look.Text, true); readonly Button button; bool drawing;
-        public readonly Slider Level;
+        public readonly Line Level;
         public Sound(Settings set, Func<Video> player)
         {
             this.set = set; this.player = player; Orientation = Orientation.Horizontal; VerticalAlignment = VerticalAlignment.Center;
             text.MinWidth = 68; text.TextAlignment = TextAlignment.Center; button = Look.Btn(text, Look.Panel, Toggle, 14, new Thickness(12, 3, 12, 3), false);
-            Level = new Slider { Maximum = 100, Width = 100, Focusable = false, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) }; System.Windows.Automation.AutomationProperties.SetName(Level, "Volume");
+            Level = new Line { Maximum = 100, Width = 100, Margin = new Thickness(10, 0, 0, 0) }; System.Windows.Automation.AutomationProperties.SetName(Level, "Volume");
             Level.ValueChanged += (s, e) => { if (drawing) return; int v = (int)Math.Round(e.NewValue); set.Muted = v == 0; if (v > 0) set.Volume = v; Apply(); };
-            Level.PreviewMouseLeftButtonUp += (s, e) => set.Save(); MouseWheel += (s, e) => { e.Handled = true; Level.Value += e.Delta > 0 ? 5 : -5; set.Save(); };
+            Level.Done = set.Save; MouseWheel += (s, e) => { e.Handled = true; Level.Value += e.Delta > 0 ? 5 : -5; set.Save(); };
             Children.Add(button); Children.Add(Level); Draw();
         }
         public void Toggle() { set.Muted = !set.Muted; set.Save(); Apply(); }
@@ -137,10 +175,10 @@ namespace Declutr
         int pos; Order order;
         Card now, next;
         readonly Grid stage = new Grid { ClipToBounds = false, Background = Brushes.Transparent };
-        readonly TextBlock name, facts, place, clock, orderText;
-        readonly Slider seek; readonly Grid player; readonly Button undo, bin; public readonly Sound Sound;
-        readonly DispatcherTimer tick, wait;
-        bool seeking, paused, dragging, returning; Point from;
+        readonly TextBlock name, facts, place, orderText;
+        public readonly PlayerBar Bar; readonly Button undo, bin; public Sound Sound { get { return Bar.Sound; } }
+        readonly DispatcherTimer wait;
+        bool paused, dragging, returning; Point from;
 
         public Item Current { get { return pos < queue.Count ? queue[pos] : null; } }
         public Card Showing { get { return now; } }
@@ -168,15 +206,7 @@ namespace Declutr
             Children.Add(Look.At(Look.Gap(Look.Col(name, facts), 40, 2, 40, 6), 2));
 
             // video controls
-            player = Look.Gap(new Grid { MaxWidth = 720, Visibility = Visibility.Hidden, Height = 30 }, 40, 0, 40, 4);
-            player.ColumnDefinitions.Add(new ColumnDefinition()); player.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); player.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            seek = new Slider { Focusable = false, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, Maximum = 1 };
-            seek.PreviewMouseLeftButtonDown += (s, e) => seeking = true;
-            seek.PreviewMouseLeftButtonUp += (s, e) => { seeking = false; Seek(seek.Value); };
-            seek.ValueChanged += (s, e) => { if (seeking) Seek(seek.Value); };
-            clock = Look.Gap(Look.T("", 13, Look.Soft), 12, 0, 12); clock.VerticalAlignment = VerticalAlignment.Center;
-            player.Children.Add(seek); player.Children.Add(Look.At(clock, 0, 1)); Sound = new Sound(app.Settings, () => now == null ? null : now.Player); player.Children.Add(Look.At(Sound, 0, 2));
-            Children.Add(Look.At(player, 3));
+            Bar = Look.Gap(new PlayerBar(app.Settings, () => now == null ? null : now.Player) { Visibility = Visibility.Hidden }, 40, 0, 40, 4); Children.Add(Look.At(Bar, 3));
 
             // the choices
             undo = Choice("Undo", Look.IUndo, Look.Panel, Look.Text, Act.Undo, Undo);
@@ -188,11 +218,10 @@ namespace Declutr
             line.HorizontalAlignment = HorizontalAlignment.Center;
             Children.Add(Look.At(Look.Gap(line, 0, 4, 0, 20), 4));
 
-            tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) }; tick.Tick += (s, e) => Tick();
             wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) }; wait.Tick += (s, e) => { wait.Stop(); StartVideo(); };
             stage.SizeChanged += (s, e) => { if (now != null) now.Fit(Room()); if (next != null) next.Fit(Room()); };
             stage.MouseLeftButtonDown += Down; stage.MouseMove += Drag; stage.MouseLeftButtonUp += Up; stage.LostMouseCapture += (s, e) => Release();
-            Loaded += (s, e) => { tick.Start(); }; Unloaded += (s, e) => Leave();
+            Unloaded += (s, e) => Leave();
             Show(null);
         }
 
@@ -243,21 +272,21 @@ namespace Declutr
             for (int n = 2; n <= 3 && pos + n < queue.Count; n++) { var i = queue[pos + n]; app.Pics.Get(i, Pictures.Card, b => { }, () => { int at = pos; return at < queue.Count && queue.Skip(at).Take(5).Contains(i); }, true); }
         }
 
-        void Words()
+        public void Words()
         {
             var i = Current; undo.IsEnabled = past.Count > 0; orderText.Text = order == Order.Biggest ? "Biggest first" : order == Order.Newest ? "Newest first" : order == Order.Oldest ? "Oldest first" : "Shuffled";
-            int n; long size; app.Total(x => x.Status == Status.Bin, out n, out size);
+            int n; long size; app.Binned(out n, out size);
             bin.Content = Look.T(n == 0 ? "Bin is empty" : "Bin: " + n.ToString("N0") + ", " + Say.Bytes(size), 14, Look.Ink, true);
             place.Text = i == null ? "" : (pos + 1).ToString("N0") + " of " + queue.Count.ToString("N0") + (app.Scan.Done ? "" : ", still looking for more");
             name.Text = i == null ? "" : i.Name; name.ToolTip = i == null ? null : i.Path;
             facts.Text = i == null ? "" : Say.Bytes(i.Size) + "   ·   " + i.Taken.ToString("d MMM yyyy") + "   ·   " + app.Short(i.Folder);
-            player.Visibility = now != null && now.Player != null ? Visibility.Visible : Visibility.Hidden;
+            Bar.Visibility = now != null && now.Player != null ? Visibility.Visible : Visibility.Hidden;
         }
 
         void Finished()
         {
             stage.Children.Clear(); now = next = null;
-            int n; long size; app.Total(x => x.Status == Status.Bin, out n, out size);
+            int n; long size; app.Binned(out n, out size);
             var c = Look.Col(Look.T(past.Count == 0 ? "Nothing to swipe here" : "All done here", 32, Look.Text, true),
                 Look.T(past.Count == 0 ? (app.Scan.Done ? "Every file here already has a choice." : "Still looking through the folder.") : "You swiped " + Say.Files(past.Count) + ".", 16, Look.Soft, false, 6));
             if (n > 0) c.Children.Add(Look.Gap(Look.Bold("Look at the Bin (" + Say.Bytes(size) + ")", app.ShowBin), 0, 22));
@@ -350,13 +379,6 @@ namespace Declutr
             if (now == null || !now.Moves) return;
             paused = !paused; if (!now.Started) StartVideo(); else now.Pause(paused);
         }
-        void Seek(double part) { if (now != null && now.Player != null) now.Player.Position = TimeSpan.FromSeconds(now.Player.Length.TotalSeconds * part); }
-        void Tick()
-        {
-            if (now == null || now.Player == null || now.Player.W == 0) return;
-            var all = now.Player.Length; var at = now.Player.Position; clock.Text = Say.Time(at) + " / " + Say.Time(all);
-            if (!seeking && all.TotalSeconds > 0) seek.Value = at.TotalSeconds / all.TotalSeconds;
-        }
 
         void OpenOutside(bool folder)
         {
@@ -383,6 +405,6 @@ namespace Declutr
             return false;
         }
 
-        public void Leave() { tick.Stop(); wait.Stop(); if (now != null) now.Close(); if (next != null) next.Close(); }
+        public void Leave() { wait.Stop(); if (now != null) now.Close(); if (next != null) next.Close(); }
     }
 }

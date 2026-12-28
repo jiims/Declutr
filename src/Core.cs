@@ -41,6 +41,39 @@ namespace Declutr
         public static bool IsVideo(string path) { return Videos.Contains(Path.GetExtension(path)); }
         public static bool NeedsShell(string path) { return ShellDraws.Contains(Path.GetExtension(path)); }
 
+        /// <summary>Why Windows couldn't play this video, as far as a quick look inside can tell.</summary>
+        public static string WhyNot(string path)
+        {
+            const string other = "Windows can't play this type of video. You can still open it in another app.", broken = "This video is damaged, so Windows can't play it.";
+            try
+            {
+                string e = Path.GetExtension(path).ToLowerInvariant();
+                using (var f = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var h = new byte[16]; if (f.Read(h, 0, 16) < 16) return broken;
+                    if (e == ".mkv" || e == ".webm") return h[0] == 0x1A && h[1] == 0x45 && h[2] == 0xDF && h[3] == 0xA3 ? other : broken;
+                    if (e == ".avi") return Encoding.ASCII.GetString(h, 0, 4) == "RIFF" ? other : broken; if (e == ".wmv") return h[0] == 0x30 && h[1] == 0x26 ? other : broken;
+                    if (e != ".mp4" && e != ".mov" && e != ".m4v" && e != ".3gp" && e != ".3g2" && e != ".insv" && e != ".360") return other;
+                    bool film = false; long at = 0;
+                    for (int n = 0; n < 1000 && at + 8 <= f.Length; n++)      // these files are made of boxes: a size, a name, and what is in it
+                    {
+                        f.Position = at; Array.Clear(h, 0, 16); f.Read(h, 0, 16); long size = (long)h[0] << 24 | (long)h[1] << 16 | (long)h[2] << 8 | h[3]; string name = Encoding.ASCII.GetString(h, 4, 4);
+                        if (size == 1) { size = 0; for (int k = 8; k < 16; k++) size = size << 8 | h[k]; } if (!Regex.IsMatch(name, "^[a-zA-Z0-9 ]{4}$")) return film ? Unfinished : broken;
+                        if (name == "moov" || name == "moof")      // the index: without it nothing can find the pictures
+                        {
+                            var b = new byte[(int)Math.Min(size < 8 ? 0 : size, 4 << 20)]; f.Position = at; int got = f.Read(b, 0, b.Length); string all = Encoding.GetEncoding(28591).GetString(b, 0, got);
+                            string need = all.Contains("hvc1") || all.Contains("hev1") ? "HEVC Video Extensions" : all.Contains("av01") ? "AV1 Video Extension" : all.Contains("vp09") ? "VP9 Video Extensions" : null;
+                            return need == null ? other : "To play this type of video, Windows needs the \"" + need + "\" from the Microsoft Store. You can still open it in another app.";
+                        }
+                        if (name == "mdat") film = true; if (size < 8) break; at += size;
+                    }
+                    return film ? Unfinished : broken;
+                }
+            }
+            catch (IOException) { return other; } catch (UnauthorizedAccessException) { return other; }
+        }
+        public const string Unfinished = "This recording was never finished, so it can't be played as it is. That happens when the recording app or the PC stops before the file is saved.";
+
         static readonly Regex Shot = new Regex(@"screen[ _-]?shot|screen[ _-]?capture|\\screenshots?\\", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         public static bool IsScreenshot(string path) { return Shot.IsMatch(path); }
 
@@ -182,6 +215,26 @@ namespace Declutr
         public void Waiting(out int n, out long bytes)
         {
             lock (gate) { n = 0; bytes = 0; foreach (var r in rows.Values) if (r.S == Status.Bin) { n++; bytes += r.Size; } }
+        }
+
+        /// <summary>What waits in the Bin from outside this folder, as far as it is still there unchanged. "away" counts files on a drive that isn't connected.</summary>
+        public List<Item> Elsewhere(string root, IEnumerable<string> skip, out int away)
+        {
+            List<Event> all; lock (gate) all = rows.Values.Where(r => r.S == Status.Bin).ToList();
+            string r0 = root.TrimEnd('\\') + "\\"; var names = new HashSet<string>(skip, StringComparer.OrdinalIgnoreCase); var drives = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); var found = new List<Item>(); away = 0;
+            foreach (var e in all)
+            {
+                if (e.Path.StartsWith(r0, StringComparison.OrdinalIgnoreCase)) continue;      // the scan finds these
+                try
+                {
+                    string drive = Path.GetPathRoot(e.Path); bool there; if (!drives.TryGetValue(drive, out there)) drives[drive] = there = Directory.Exists(drive); if (!there) { away++; continue; }
+                    bool left = false; for (string d = Path.GetDirectoryName(e.Path); d != null && !left; d = Path.GetDirectoryName(d)) left = names.Contains(d.TrimEnd('\\')) || names.Contains(Path.GetFileName(d)); if (left) continue;
+                    var f = new FileInfo(e.Path); if (!f.Exists || f.Length != e.Size || !Same(f.LastWriteTimeUtc, e.Written) || Scanner.IsCloud(f.Attributes)) continue;
+                    var i = new Item { Path = e.Path, Size = f.Length, Written = f.LastWriteTimeUtc, Video = Media.IsVideo(e.Path), Status = Status.Bin }; i.Taken = Media.DateOf(i.Name, i.Written.ToLocalTime()); i.Screenshot = !i.Video && Media.IsScreenshot(e.Path); found.Add(i);
+                }
+                catch (IOException) { } catch (UnauthorizedAccessException) { } catch (ArgumentException) { } catch (System.Security.SecurityException) { }
+            }
+            return found;
         }
 
         /// <summary>A choice only counts for the file it was made about: a changed or replaced file starts fresh.</summary>
@@ -380,7 +433,7 @@ namespace Declutr
                 if (found.Count > 0) lock (items) items.AddRange(found);
             }
         }
-        static bool IsCloud(FileAttributes a) { return ((int)a & (Offline | RecallOnOpen | RecallOnRead)) != 0; }
+        public static bool IsCloud(FileAttributes a) { return ((int)a & (Offline | RecallOnOpen | RecallOnRead)) != 0; }
     }
 
     enum Order { Biggest, Newest, Oldest, Shuffled }

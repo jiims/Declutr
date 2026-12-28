@@ -77,15 +77,15 @@ namespace Declutr
             fill(); return new Border { Background = Look.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(10), Margin = new Thickness(0, 0, 8, 10), Child = all };
         }
 
-        public Action<Key> LargeKey; public Sound LargeSound;
+        public Action<Key> LargeKey; public PlayerBar LargeBar;
         /// <summary>One photo or video over the whole window. The arrows go through its group. "then" gets the one it was closed on.</summary>
         void ShowLarge(List<Item> g, Item at, Action<Item> then, bool browsing = false)
         {
             int n = g.IndexOf(at); Card card = null; bool playing = Settings.AutoPlay; Action show = null, words = null; var line = Look.T("", 14, Look.Soft); line.HorizontalAlignment = HorizontalAlignment.Center; var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
             var stage = new Grid { Background = Brushes.Transparent }; Action done = () => { if (card != null) card.Close(); LargeKey = null; CloseAsk(); then(g[n]); };
             Func<string, Brush, Brush, Action, Button> button = (s, back, ink, go) => Look.Btn(Look.T(s, 14, ink, true), back, go, 20, null, false);
-            var sound = LargeSound = new Sound(Settings, () => card == null ? null : card.Player) { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 8, 0, 0) };
-            var box = new Grid { Background = Look.Back }; box.RowDefinitions.Add(new RowDefinition()); box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); box.Children.Add(Look.Gap(stage, 24, 20, 24, 8)); box.Children.Add(Look.At(Look.Gap(Look.Col(line, sound, Look.Gap(row, 0, 10)), 0, 0, 0, 20), 1));
+            var bar = LargeBar = Look.Gap(new PlayerBar(Settings, () => card == null ? null : card.Player), 40, 8, 40);
+            var box = new Grid { Background = Look.Back }; box.RowDefinitions.Add(new RowDefinition()); box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); box.Children.Add(Look.Gap(stage, 24, 20, 24, 8)); box.Children.Add(Look.At(Look.Gap(Look.Col(line, bar, Look.Gap(row, 0, 10)), 0, 0, 0, 20), 1));
             stage.SizeChanged += (s, e) => { if (card != null) card.Fit(e.NewSize); }; stage.MouseLeftButtonUp += (s, e) => { if (card != null && card.Moves) LargeKey(Key.Space); }; box.Unloaded += (s, e) => { if (card != null) card.Close(); };
             words = () =>
             {
@@ -101,7 +101,7 @@ namespace Declutr
             };
             show = () =>
             {
-                if (card != null) { card.Close(); stage.Children.Clear(); } bool on = true; var c = card = new Card(g[n], Pics, () => on); c.Unloaded += (s, e) => on = false; c.Fit(new Size(stage.ActualWidth, stage.ActualHeight)); stage.Children.Add(c); words(); sound.Visibility = g[n].Video && !g[n].Missing ? Visibility.Visible : Visibility.Collapsed;
+                if (card != null) { card.Close(); stage.Children.Clear(); } bool on = true; var c = card = new Card(g[n], Pics, () => on); c.Unloaded += (s, e) => on = false; c.Fit(new Size(stage.ActualWidth, stage.ActualHeight)); stage.Children.Add(c); words(); bar.Visibility = g[n].Video && !g[n].Missing ? Visibility.Visible : Visibility.Collapsed;
                 if (c.Moves && !g[n].Missing) { playing = Settings.AutoPlay; c.Play(Settings, playing); }
             };
             over.Children.Clear(); over.Tag = "large"; page.IsEnabled = false; over.Children.Add(box); over.UpdateLayout();
@@ -110,7 +110,7 @@ namespace Declutr
                 if (k == Key.Space && card != null && card.Moves) { playing = !playing; card.Pause(!playing); }
                 else if (k == Key.Escape || k == Key.Enter || k == Key.Space) done();
                 else if (k == Key.Left) { n = (n + g.Count - 1) % g.Count; show(); } else if (k == Key.Right) { n = (n + 1) % g.Count; show(); }
-                else if (k == Settings.Keys[Act.Mute] && card != null && card.Player != null) sound.Toggle();
+                else if (k == Settings.Keys[Act.Mute] && card != null && card.Player != null) bar.Sound.Toggle();
             }; show();
         }
 

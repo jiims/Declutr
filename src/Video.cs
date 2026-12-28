@@ -36,7 +36,7 @@ namespace Declutr
         void On(int type, int hr)
         {
             if (closed || player == null) return;
-            if (hr < 0 || type == 10) { Fail(); return; }
+            if (hr < 0 && type != 3 || type == 10) { Fail(); return; }
             if (type == 6 && W == 0)              // the file is open
             {
                 SizeI a, b; if (player.GetNativeVideoSize(out a, out b) != 0 || a.W == 0) { Fail(); return; }
@@ -45,7 +45,8 @@ namespace Declutr
                 if (Ready != null) Ready();
                 if (start) player.Play(); else player.Pause();
             }
-            else if (type == 11) { Position = TimeSpan.Zero; player.Play(); }      // ended: go round again
+            else if (type == 3) { if (again) Jump(); else busy = false; }      // got there
+            else if (type == 11) { busy = again = false; Position = TimeSpan.Zero; player.Play(); }      // ended: go round again
         }
 
         TimeSpan Read(bool now)
@@ -55,9 +56,12 @@ namespace Declutr
         }
         public TimeSpan Position
         {
-            get { return Read(true); }
-            set { if (player == null) return; var p = new Prop { Kind = 20, Value = value.Ticks }; Guid g = Guid.Empty; player.SetPosition(ref g, ref p); }
+            get { return busy && Environment.TickCount - since < 4000 ? target : Read(true); }
+            set { if (player == null) return; target = value < TimeSpan.Zero ? TimeSpan.Zero : value; if (busy && Environment.TickCount - since < 4000) again = true; else Jump(); }
         }
+        // Dragging asks for many places in a row. Only one jump runs at a time, and the last one asked for always comes next.
+        bool busy, again; int since; TimeSpan target;
+        void Jump() { again = false; since = Environment.TickCount; var p = new Prop { Kind = 20, Value = target.Ticks }; Guid g = Guid.Empty; busy = player.SetPosition(ref g, ref p) == 0; }
         public bool Muted { set { muted = value; if (player != null) player.SetMute(value); } }
         /// <summary>1 to 100.</summary>
         public int Volume { get { float v = 0; if (player != null) player.GetVolume(out v); return (int)Math.Round(v * 100); } set { volume = value; if (player != null) player.SetVolume(value / 100f); } }

@@ -91,6 +91,15 @@ namespace Declutr
         // ----- the files -----
         public IEnumerable<Item> Items() { return snap; }
         public void Total(Func<Item, bool> which, out int n, out long size) { n = 0; size = 0; foreach (var i in snap) if (which(i)) { n++; size += i.Size; } }
+        /// <summary>Binned files from folders that aren't open. There is one Bin for all of them.</summary>
+        List<Item> elsewhere = new List<Item>(); int unplugged;
+        public List<Item> Binned() { return snap.Concat(elsewhere).Where(i => i.Status == Status.Bin).ToList(); }
+        public void Binned(out int n, out long size) { var b = Binned(); n = b.Count; size = b.Sum(i => i.Size); }
+        void FindElsewhere()
+        {
+            elsewhere = new List<Item>(); unplugged = 0; var scan = Scan; var skip = Settings.Skip.ToList();      // on its own thread, because a sleeping or network drive can take a while
+            var t = new Thread(() => { int away; var found = Store.Elsewhere(scan.Root, skip, out away); Dispatcher.BeginInvoke(new Action(() => { if (scan != Scan) return; elsewhere = found; unplugged = away; if (Deck != null) Deck.Words(); else if (refresh != null) refresh(); })); }) { IsBackground = true }; t.Start();
+        }
         public string Short(string folder)
         {
             string r = Scan.Root.TrimEnd('\\');
@@ -104,7 +113,7 @@ namespace Declutr
             Scan.Stop(); if (copies != null) { copies.Stop = true; copies = null; } if (similar != null) { similar.Stop = true; similar = null; } if (Shrinker != null) { Shrinker.Stop = true; Shrinker = null; }
             Scan = new Scanner(Path.GetFullPath(folder)); snap = new List<Item>(); sawDone = false;
             Settings.Folder = Scan.Root; Settings.Save();
-            Scan.Start(Store, Settings.Skip); Home();
+            Scan.Start(Store, Settings.Skip); FindElsewhere(); Home();
         }
 
         void Beat()
@@ -158,10 +167,11 @@ namespace Declutr
             Action draw = () =>
             {
                 int all = 0, done = 0, vid = 0, pho = 0, sho = 0, bin = 0, lat = 0; long allB = 0, vidB = 0, phoB = 0, shoB = 0, binB = 0, latB = 0;
+                Binned(out bin, out binB);
                 foreach (var i in snap)
                 {
                     if (i.Status == Status.Gone) continue;
-                    if (i.Status == Status.Bin) { bin++; binB += i.Size; } else if (i.Status == Status.Later) { lat++; latB += i.Size; }
+                    if (i.Status == Status.Later) { lat++; latB += i.Size; }
                     if (!Fresh(i)) { if (!i.Missing) done++; continue; }
                     all++; allB += i.Size;
                     if (i.Video) { vid++; vidB += i.Size; } else { pho++; phoB += i.Size; if (i.Screenshot) { sho++; shoB += i.Size; } }
@@ -361,8 +371,11 @@ namespace Declutr
         // ----- the Bin -----
         public void ShowBin()
         {
-            var bin = Sorted.By(snap.Where(i => i.Status == Status.Bin), Order.Biggest); long size = bin.Sum(i => i.Size);
-            if (bin.Count == 0) { var e = Look.T("What you swipe away waits here until you empty the Bin.", 16, Look.Soft); e.HorizontalAlignment = HorizontalAlignment.Center; e.VerticalAlignment = VerticalAlignment.Center; Turn(Frame("The Bin is empty", "", e, Look.Quiet("Open the Windows Recycle Bin", OpenRecycleBin)), null); return; }
+            var was = elsewhere; Action again = () => { if (was != elsewhere) ShowBin(); };
+            var whole = Binned(); var others = new HashSet<Item>(elsewhere); int far = whole.Count(others.Contains); if (far == 0 || far == whole.Count) binHere = false;
+            var bin = Sorted.By(binHere ? whole.Where(i => !others.Contains(i)) : whole, Order.Biggest); string gone = unplugged == 0 ? "" : " " + Say.Files(unplugged) + " more " + (unplugged == 1 ? "is" : "are") + " on a drive that isn't connected.";
+            if (bin.Count == 0) { var e = Look.T("What you swipe away waits here until you empty the Bin.", 16, Look.Soft); e.HorizontalAlignment = HorizontalAlignment.Center; e.VerticalAlignment = VerticalAlignment.Center; Turn(Frame("The Bin is empty", gone.Trim(), e, Look.Quiet("Open the Windows Recycle Bin", OpenRecycleBin)), again); return; }
+            Func<string> summary = () => { var left = bin.Where(i => i.Status == Status.Bin).ToList(); int o = left.Count(others.Contains); return Say.Files(left.Count) + ", " + Say.Bytes(left.Sum(i => i.Size)) + (o > 0 && o < left.Count ? ", " + o.ToString("N0") + " from other folders" : o > 0 ? ", all from other folders" : "") + ". Still in their folders until you empty the Bin." + gone; };
             var list = Rows(); var rows = new ObservableCollection<RowOf>(); TextBlock sub = null;
             foreach (var i0 in bin)
             {
@@ -370,19 +383,24 @@ namespace Declutr
                 r = new RowOf { Make = () => {
                     var words = Look.Col(Look.T(i.Name, 16, Look.Text, true), Look.T(Say.Bytes(i.Size) + "   ·   " + Short(i.Folder), 14, Look.Soft)); if (i.Problem != null) words.Children.Add(Look.Wrap(Look.T(i.Problem, 14, Look.Text, true, 2)));
                     var look = Look.Quiet("Open", () => { try { if (File.Exists(i.Path)) Process.Start(i.Path); } catch (System.ComponentModel.Win32Exception) { Toast("No app on this PC opens this kind of file."); } });
-                    return Strip(Pic(i, 72, 72, 12), words, Look.Btn(Look.T("Take back", 14, Look.Ink, true), Look.Green, () => { Store.Set(i, Status.None); i.Problem = null; rows.Remove(r); if (rows.Count == 0) ShowBin(); else { long b = snap.Where(x => x.Status == Status.Bin).Sum(x => x.Size); sub.Text = Summary(rows.Count, b); } }), Look.Gap(look, 0, 0, 8)); } };
+                    return Strip(Pic(i, 72, 72, 12), words, Look.Btn(Look.T("Take back", 14, Look.Ink, true), Look.Green, () => { Store.Set(i, Status.None); i.Problem = null; rows.Remove(r); if (rows.Count == 0) ShowBin(); else sub.Text = summary(); }), Look.Gap(look, 0, 0, 8)); } };
                 rows.Add(r);
             }
             list.ItemsSource = rows;
             var acts = new List<UIElement>();
             var stuck = bin.Where(i => i.Problem == Recycle.Explain(Fate.NoBin) || i.Problem == Recycle.Explain(Fate.TooBig)).ToList();
-            if (stuck.Count > 0) acts.Add(Look.Quiet("Move " + stuck.Count + " to a folder", () => Confirm("Move " + Say.Files(stuck.Count) + " to a folder?", "They go to \"" + Path.Combine(Scan.Root, Scanner.PileName) + "\", so you can delete them yourself when you're sure.", "Move them", () => Empty(stuck, true))));
+            if (stuck.Count > 0) acts.Add(Look.Quiet("Move " + stuck.Count + " to a folder", () => Confirm("Move " + Say.Files(stuck.Count) + " to a folder?", (stuck.Any(others.Contains) ? "Each goes to a \"" + Scanner.PileName + "\" folder, next to where it is now or in the folder you have open, so" : "They go to \"" + Path.Combine(Scan.Root, Scanner.PileName) + "\", so") + " you can delete them yourself when you're sure.", "Move them", () => Empty(stuck, true))));
             acts.Add(Look.Quiet("Take all back", () => Confirm("Take everything back?", Say.Files(bin.Count) + " will be unsorted again.", "Take all back", () => { foreach (var i in bin) { Store.Set(i, Status.None); i.Problem = null; } ShowBin(); })));
-            acts.Add(Look.Bold("Empty the Bin", () => { var now = snap.Where(i => i.Status == Status.Bin).ToList(); Confirm("Empty the Bin?", Say.Files(now.Count) + " (" + Say.Bytes(now.Sum(i => i.Size)) + ") will go to the Windows Recycle Bin. You can still get them back from there. The space is free once you empty that too.", "Empty the Bin", () => Empty(now, false)); }));
-            var f = Frame("Bin", "", list, acts.ToArray()); sub = ((StackPanel)((DockPanel)f.Children[0]).Children[2]).Children[1] as TextBlock; sub.Text = Summary(bin.Count, size);
-            Turn(f, null);
+            acts.Add(Look.Bold("Empty the Bin", () => { var now = bin.Where(i => i.Status == Status.Bin).ToList(); int o = now.Count(others.Contains); Confirm(binHere ? "Empty only this folder's part?" : "Empty the Bin?", Say.Files(now.Count) + " (" + Say.Bytes(now.Sum(i => i.Size)) + ")" + (o > 0 ? " from " + Say.Count(now.Select(i => i.Folder.ToLowerInvariant()).Distinct().Count(), "folder", "folders") + ", " + (o == now.Count ? "none of them in the folder you have open," : o.ToString("N0") + " of them outside the folder you have open,") : "") + " will go to the Windows Recycle Bin. You can still get them back from there. The space is free once you empty that too.", "Empty the Bin", () => Empty(now, false)); }));
+            UIElement body = list;
+            if (far > 0 && far < whole.Count)
+            {
+                var d = new DockPanel(); var pick = Look.Gap(Options(new[] { "Every folder: " + whole.Count.ToString("N0"), "Only the open folder: " + (whole.Count - far).ToString("N0") }, binHere ? 1 : 0, Look.Panel, n => { binHere = n == 1; ShowBin(); }), 0, 0, 0, 12); DockPanel.SetDock(pick, Dock.Top); d.Children.Add(pick); d.Children.Add(list); body = d;
+            }
+            var f = Frame("Bin", "", body, acts.ToArray()); sub = ((StackPanel)((DockPanel)f.Children[0]).Children[2]).Children[1] as TextBlock; sub.Text = summary();
+            Turn(f, again);
         }
-        static string Summary(int n, long b) { return Say.Files(n) + ", " + Say.Bytes(b) + ". Still in their folders until you empty the Bin."; }
+        bool binHere;      // only the open folder's part of the Bin
         static void OpenRecycleBin() { Process.Start("explorer.exe", "shell:RecycleBinFolder"); }
 
         public Action<string> Emptied = s => { };      // for the tests
@@ -392,11 +410,11 @@ namespace Declutr
             var c = Look.Col(words, Look.Gap(Look.Quiet("Stop", () => stop = true), 0, 16)); Cover(c, "busy"); Work(1);
             var t = new Thread(() =>
             {
-                int ok = 0, bad = 0, n = 0; long bytes = 0;
+                int ok = 0, bad = 0, n = 0; long bytes = 0; string inside = root.TrimEnd('\\') + "\\";
                 foreach (var i in list)
                 {
                     if (stop || leaving) break; n++; int at = n; Dispatcher.BeginInvoke(new Action(() => words.Text = (toFolder ? "Moving " : "Emptying ") + at.ToString("N0") + " of " + list.Count.ToString("N0")));
-                    Fate f = toFolder ? Recycle.MoveToPile(i, root) : Recycle.Send(i);
+                    Fate f = toFolder ? Recycle.MoveToPile(i, i.Path.StartsWith(inside, StringComparison.OrdinalIgnoreCase) ? root : i.Folder) : Recycle.Send(i);
                     if (f == Fate.Recycled || f == Fate.Moved) { ok++; bytes += i.Size; Store.Set(i, f == Fate.Moved ? Status.Moved : Status.Gone); }
                     else if (f == Fate.Missing) { i.Missing = true; Store.Set(i, Status.None); }
                     else { bad++; i.Problem = Recycle.Explain(f); }
