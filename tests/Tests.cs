@@ -36,6 +36,26 @@ namespace Declutr
             t.Restart(); for (int n = 1; n <= 40; n++) { g.ScrollToVerticalOffset(g.ScrollableHeight * n / 40); g.UpdateLayout(); Pump(1); } long scroll = t.ElapsedMilliseconds / 40; g.ScrollToVerticalOffset(g.ScrollableHeight / 2); g.UpdateLayout(); var mid = g.First; t.Restart(); for (int n = 0; n < 30; n++) { g.Size = 90 + n * 11; Pump(1); } long slide = t.ElapsedMilliseconds / 30;
             Is(Math.Abs(g.List.IndexOf(g.First) - g.List.IndexOf(mid)) < g.Columns, "changing the size keeps your place"); Console.WriteLine("      grid opens in " + open + " ms, each jump " + scroll + " ms, each step of the slider " + slide + " ms"); Is(open < 1500 && scroll < 100 && slide < 150, "the grid stays quick"); w.Close(); return bad;
         }
+        /// <summary>The longest time the window didn't answer while this ran, and how long it all took.</summary>
+        static long Stall(string what, Action go)
+        {
+            var ui = Dispatcher.CurrentDispatcher; long worst = 0; bool on = true; var all = System.Diagnostics.Stopwatch.StartNew(); var gaps = new List<long>();
+            var th = new System.Threading.Thread(() => { while (on) { var t = System.Diagnostics.Stopwatch.StartNew(); ui.Invoke(DispatcherPriority.Input, new Action(() => { })); gaps.Add(t.ElapsedMilliseconds); System.Threading.Thread.Sleep(4); } }) { IsBackground = true }; th.Start();
+            go(); on = false; while (th.IsAlive) Pump(5); worst = gaps.Max(); Console.WriteLine("      " + what + ": " + all.ElapsedMilliseconds + " ms, longest freeze " + worst + " ms, " + (System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 >> 20) + " MB"); return worst;
+        }
+        static int Full(string root, string data)
+        {
+            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var w = new MainWindow(Path.Combine(data, "full"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Show(); w.Open(root); while (!w.Scan.Done) Pump(50); Pump(800);
+            var all = w.Items().ToList(); int n = 0; foreach (var i in all) if (n++ % 10 != 0) w.Store.Set(i, Status.Bin); Func<int> built = () => All<System.Windows.Controls.Button>(w).Count(b => b.Content is System.Windows.Controls.TextBlock && ((System.Windows.Controls.TextBlock)b.Content).Text == "Take back");
+            Stall("open the Bin with " + (all.Count - all.Count / 10) + " files", () => { w.ShowBin(); Pump(30); }); int rows = built(); Console.WriteLine("      rows built: " + rows); Is(rows > 0 && rows < 60, "the Bin builds only the rows you can see");
+            var v = All<System.Windows.Controls.ScrollViewer>(w).First(x => x.ScrollableHeight > 0);
+            Is(Stall("scroll through it", () => { for (int k = 1; k <= 60; k++) { v.ScrollToVerticalOffset(v.ScrollableHeight * k / 60); Pump(30); } }) < 150, "the Bin scrolls without freezing");
+            v.ScrollToVerticalOffset(0); Pump(300); Is(Stall("take ten back", () => { for (int k = 0; k < 10; k++) { Press(w, "Take back"); Pump(10); } }) < 150, "taking back is quick");
+            Stall("start page", () => { w.Home(); Pump(300); }); var d = Start(w, i => true, "All"); Pump(1500); Is(Stall("50 swipes", () => { for (int k = 0; k < 50; k++) { d.Press(Key.Left, false, false); Pump(120); } }) < 150, "swiping doesn't freeze");
+            Stall("open the grid", () => { Browse(w, "All", i => true); Pump(1500); }); Is(Stall("scroll the grid", () => { for (int k = 1; k <= 60; k++) { w.Tiles.ScrollToVerticalOffset(w.Tiles.ScrollableHeight * k / 60); Pump(30); } }) < 150, "the grid scrolls without freezing");
+            w.Close(); if (bad == 0) Console.WriteLine("ALL GOOD"); return bad;
+        }
         static List<Item> ScanAll(string root, Store s, params string[] skip) { var c = new Scanner(root); c.Start(s, skip); c.Wait(); return c.Snapshot(); }
         static Item Named(IEnumerable<Item> l, string n) { return l.First(i => i.Name == n); }
 
@@ -45,7 +65,7 @@ namespace Declutr
             string root = Path.GetFullPath(a[0]), data = Path.GetFullPath(a[1]); shots = Path.GetFullPath(a[2]); Directory.CreateDirectory(shots);
             if (a.Length > 3 && a[3] == "screens") return Screens(root, data, false);
             if (a.Length > 3 && a[3] == "videos") return Screens(root, data, true);
-            if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
+            if (a.Length > 3 && a[3] == "full") return Full(root, data); if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
             var near = new DateTime(2025, 12, 25);
             Is(Media.DateOf("IMG_20230412_1.jpg", near) == new DateTime(2023, 4, 12), "date from a phone name");
             Is(Media.DateOf("image_01_24122025.jpg", near) == new DateTime(2025, 12, 24), "date written day first");
@@ -167,7 +187,7 @@ namespace Declutr
             d.Press(Key.Space, false, false); Pump(300); int was = Red(d.Showing.Shown); bool still = true; for (int n = 0; n < 12; n++) { Pump(50); if (Red(d.Showing.Shown) != was) still = false; } Is(still, "Space pauses it"); var c = d.Showing; string gif = d.Current.Path; File.Move(gif, gif + ".x"); File.Move(gif + ".x", gif); Is(true, "and the file isn't held");
             w.Settings.AutoPlay = false; d = Start(w, i => i.Name == "moving.gif", "Gif"); Pump(500); was = Red(d.Showing.Shown); Pump(220); still = Red(d.Showing.Shown) == was; Pump(130); Is(still && Red(d.Showing.Shown) == was, "with starting by themselves off, it stands still"); w.Settings.AutoPlay = true;
 
-            w.Open(root); Pump(1800); foreach (var i in w.Items().Where(i => i.Status == Status.Keep && i.Folder.EndsWith("Burst"))) w.Store.Set(i, Status.None); w.Home(); Pump(200); Press(w, "Folders"); Pump(900); Shot(w, "42-folders"); Press(w, "See all"); Pump(2500); Shot(w, "43-grid");
+            w.Open(root); Pump(1800); foreach (var i in w.Items().Where(i => i.Status == Status.Keep && i.Folder.EndsWith("Burst"))) w.Store.Set(i, Status.None); w.Home(); Pump(200); Press(w, "Folders"); Pump(900); Func<int> pics = () => All<System.Windows.Controls.Border>(w).Count(b => b.Width == 64 && b.Background is ImageBrush); var waited = System.Diagnostics.Stopwatch.StartNew(); while (pics() < 7 && waited.ElapsedMilliseconds < 5000) Pump(20); Is(pics() >= 7, "every folder on the screen gets its picture, after " + waited.ElapsedMilliseconds + " ms more"); Shot(w, "42-folders"); Press(w, "See all"); Pump(2500); Shot(w, "43-grid");
             var g = w.Tiles; Is(g != null && g.List.Count == w.Items().Count(i => i.Status != Status.Gone), "a folder opens as a grid with everything in it, " + g.List.Count + " files in " + g.Columns + " columns"); int before = g.Columns; w.Width = 1700; Pump(500); Is(g.Columns > before, "a wider window fits more"); Shot(w, "44-grid-wide"); w.Width = 900; w.Height = 640; Pump(500); Is(g.Columns < before, "a narrow one fewer"); Shot(w, "45-grid-small"); w.Width = 1180; w.Height = 860; Pump(300);
             var slider = All<System.Windows.Controls.Slider>(w).First(s => s.IsVisible); slider.Value = 380; Pump(1500); Is(g.Columns == 2, "the slider makes them larger"); Shot(w, "46-grid-large"); slider.Value = 90; Pump(1500); Is(g.Columns > 8 && w.Settings.GridSize == 90, "and smaller"); w.Settings.Theme = "dark"; slider.Value = 170; Pump(300);
             Press(w, "To swipe"); Pump(300); Is(g.List.Count == 10 && g.List.All(i => i.Status == Status.None), "it can show only what is left"); Press(w, "Swiped"); Pump(300); Is(g.List.Count > 10 && g.List.All(i => i.Status != Status.None), "or only what was swiped"); Press(w, "All"); Pump(200); Press(w, "Biggest"); Pump(300); Is(g.List[0].Size == g.List.Max(i => i.Size), "biggest first"); Press(w, "Oldest"); Pump(200);

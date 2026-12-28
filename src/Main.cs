@@ -242,6 +242,12 @@ namespace Declutr
 
         // ----- lists -----
         class RowOf { public Func<UIElement> Make; }
+        /// <summary>Holds one row. It is filled before the list measures it: a list that sees empty rows thinks they have no height, and builds every one.</summary>
+        class RowHost : ContentControl
+        {
+            RowOf has;
+            protected override Size MeasureOverride(Size room) { var r = DataContext as RowOf; if (r != null && r != has) { has = r; Content = r.Make(); } return base.MeasureOverride(room); }
+        }
         /// <summary>A long list that only builds the rows you can see.</summary>
         static ListBox Rows()
         {
@@ -249,14 +255,12 @@ namespace Declutr
             var view = new FrameworkElementFactory(typeof(ScrollViewer)); view.SetValue(Control.FocusableProperty, false); view.SetValue(ScrollViewer.CanContentScrollProperty, true); view.AppendChild(new FrameworkElementFactory(typeof(ItemsPresenter)));
             l.Template = new ControlTemplate(typeof(ListBox)) { VisualTree = view };      // the built-in one turns white behind a question
             VirtualizingPanel.SetIsVirtualizing(l, true); VirtualizingPanel.SetScrollUnit(l, ScrollUnit.Pixel); ScrollViewer.SetHorizontalScrollBarVisibility(l, ScrollBarVisibility.Disabled);
-            var host = new FrameworkElementFactory(typeof(ContentControl)); host.SetValue(Control.FocusableProperty, false);
-            host.AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler((s, e) => Fill((ContentControl)s)));
+            var host = new FrameworkElementFactory(typeof(RowHost)); host.SetValue(Control.FocusableProperty, false);
             l.ItemTemplate = new DataTemplate { VisualTree = host };
             var st = new Style(typeof(ListBoxItem)); var t = new ControlTemplate(typeof(ListBoxItem)); var cp = new FrameworkElementFactory(typeof(ContentPresenter)); t.VisualTree = cp;
             st.Setters.Add(new Setter(Control.TemplateProperty, t)); st.Setters.Add(new Setter(UIElement.FocusableProperty, false)); l.ItemContainerStyle = st;
             return l;
         }
-        static void Fill(ContentControl c) { var r = c.DataContext as RowOf; if (r != null) c.Content = r.Make(); }
 
         Grid Frame(string title, string sub, UIElement body, params UIElement[] actions)
         {

@@ -20,7 +20,7 @@ namespace Declutr
         public static void Use(string theme)
         {
             Dark = theme == "dark" || (theme != "light" && SystemDark());
-            Back = B(Dark ? "#1B1C20" : "#FFFFFF"); Panel = B(Dark ? "#2C2D33" : "#F0F0F3"); Text = B(Dark ? "#F5F5F7" : "#17181C");
+            shapes.Clear(); Back = B(Dark ? "#1B1C20" : "#FFFFFF"); Panel = B(Dark ? "#2C2D33" : "#F0F0F3"); Text = B(Dark ? "#F5F5F7" : "#17181C");
             Soft = B(Dark ? "#A9ABB5" : "#5C5E68"); Strong = B(Dark ? "#F5F5F7" : "#17181C"); OnStrong = B(Dark ? "#17181C" : "#FFFFFF");
             Bar = B(Dark ? "#3A3B42" : "#FFFFFF"); Hair = B(Dark ? "#43454D" : "#DCDDE3"); MarkBin = B(Dark ? "#E8678A" : "#D6456B"); MarkMove = B(Dark ? "#C98A2B" : "#B8740F"); MarkLater = B(Dark ? "#9A7FE8" : "#7A5BD0"); MarkKeep = B(Dark ? "#3DA876" : "#1F8F5F"); MarkOne = B(Dark ? "#4F97E3" : "#2F7FD1");
         }
@@ -42,6 +42,15 @@ namespace Declutr
         {
             var b = new Button { Content = content, Background = back, Cursor = Cursors.Hand, Focusable = focus, Padding = pad ?? new Thickness(20, 11, 20, 11),
                 HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, FocusVisualStyle = null };
+            ControlTemplate t; if (!shapes.TryGetValue(radius, out t)) shapes[radius] = t = Shape(radius);
+            b.Template = t;
+            if (says != null) { System.Windows.Automation.AutomationProperties.SetName(b, says); b.ToolTip = says; }
+            b.Click += (s, e) => click();
+            return b;
+        }
+        static readonly System.Collections.Generic.Dictionary<double, ControlTemplate> shapes = new System.Collections.Generic.Dictionary<double, ControlTemplate>();      // one for all buttons with these corners: making them is slow
+        static ControlTemplate Shape(double radius)
+        {
             var border = new FrameworkElementFactory(typeof(Border), "b");
             border.SetValue(Border.CornerRadiusProperty, new CornerRadius(radius));
             border.SetValue(Border.BackgroundProperty, new TemplateBindingExtension(Control.BackgroundProperty));
@@ -56,10 +65,7 @@ namespace Declutr
             t.Triggers.Add(When(System.Windows.Controls.Primitives.ButtonBase.IsPressedProperty, true, UIElement.OpacityProperty, 0.7));
             t.Triggers.Add(When(UIElement.IsKeyboardFocusedProperty, true, Border.BorderBrushProperty, Text));
             t.Triggers.Add(When(UIElement.IsEnabledProperty, false, UIElement.OpacityProperty, 0.4));
-            b.Template = t;
-            if (says != null) { System.Windows.Automation.AutomationProperties.SetName(b, says); b.ToolTip = says; }
-            b.Click += (s, e) => click();
-            return b;
+            return t;
         }
         static Trigger When(DependencyProperty p, object v, DependencyProperty set, object to)
         {

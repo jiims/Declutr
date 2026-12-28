@@ -18,14 +18,14 @@ namespace Declutr
         readonly LinkedList<Job> jobs = new LinkedList<Job>();
         readonly Dictionary<string, LinkedListNode<KeyValuePair<string, BitmapSource>>> cache = new Dictionary<string, LinkedListNode<KeyValuePair<string, BitmapSource>>>();
         readonly LinkedList<KeyValuePair<string, BitmapSource>> recent = new LinkedList<KeyValuePair<string, BitmapSource>>();
-        long cached; const long CacheLimit = 400L << 20;
+        long cached; const long CacheLimit = 250L << 20;
         readonly Dispatcher ui;
         public const int Card = 1600, Thumb = 256;
 
         public Pictures(Dispatcher d)
         {
             ui = d;
-            for (int n = 0; n < 3; n++) { var t = new Thread(Work); t.IsBackground = true; t.SetApartmentState(ApartmentState.STA); t.Start(); }
+            for (int n = Math.Max(3, Math.Min(6, Environment.ProcessorCount / 2)); n > 0; n--) { var t = new Thread(Work); t.IsBackground = true; t.Priority = ThreadPriority.BelowNormal; t.SetApartmentState(ApartmentState.STA); t.Start(); }
         }
 
         static string Id(Item i, int size) { return size + "|" + i.Written.Ticks + "|" + i.Path; }
