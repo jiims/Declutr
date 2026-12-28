@@ -110,7 +110,7 @@ namespace Declutr
         Card now, next;
         readonly Grid stage = new Grid { ClipToBounds = false, Background = Brushes.Transparent };
         readonly TextBlock name, facts, place, clock, orderText, sound;
-        readonly Slider seek; readonly Grid player; readonly Button undo, bin;
+        readonly Slider seek; readonly Grid player; readonly Button undo, bin, soundButton;
         readonly DispatcherTimer tick, wait;
         bool seeking, paused, dragging; Point from;
 
@@ -148,7 +148,7 @@ namespace Declutr
             seek.ValueChanged += (s, e) => { if (seeking) Seek(seek.Value); };
             clock = Look.Gap(Look.T("", 13, Look.Soft), 12, 0, 12); clock.VerticalAlignment = VerticalAlignment.Center;
             sound = Look.T("", 13, Look.Text, true);
-            player.Children.Add(seek); player.Children.Add(Look.At(clock, 0, 1)); player.Children.Add(Look.At(Look.Btn(sound, Look.Panel, ToggleMute, 14, new Thickness(12, 3, 12, 3), false), 0, 2));
+            player.Children.Add(seek); player.Children.Add(Look.At(clock, 0, 1)); soundButton = Look.Btn(sound, Look.Panel, ToggleMute, 14, new Thickness(12, 3, 12, 3), false); player.Children.Add(Look.At(soundButton, 0, 2));
             Children.Add(Look.At(player, 3));
 
             // the choices
@@ -223,7 +223,8 @@ namespace Declutr
             place.Text = i == null ? "" : (pos + 1).ToString("N0") + " of " + queue.Count.ToString("N0") + (app.Scan.Done ? "" : ", still looking for more");
             name.Text = i == null ? "" : i.Name; name.ToolTip = i == null ? null : i.Path;
             facts.Text = i == null ? "" : Say.Bytes(i.Size) + "   ·   " + i.Taken.ToString("d MMM yyyy") + "   ·   " + app.Short(i.Folder);
-            sound.Text = app.Settings.Muted ? "Sound off" : "Sound on";
+            bool off = app.Settings.Muted; sound.Text = off ? "Sound: off" : "Sound: on"; sound.Foreground = off ? Look.Ink : Look.Text; soundButton.Background = off ? Look.Yellow : Look.Panel;
+            soundButton.ToolTip = (off ? "Turn the sound on (" : "Turn the sound off (") + MainWindow.KeyName(app.Settings.Keys[Act.Mute]) + ")";
             player.Visibility = now != null && now.Player != null ? Visibility.Visible : Visibility.Hidden;
         }
 

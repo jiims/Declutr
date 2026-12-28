@@ -83,7 +83,7 @@ namespace Declutr
             // ----- the real window, off the screen -----
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var w = new MainWindow(Path.Combine(data, "ui"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
-            w.Settings.Theme = "light"; Look.Use("light"); w.Background = Look.Back; w.Settings.Skip.Add("Left out"); w.Show(); w.Home(); Pump(300); Shot(w, "1-welcome");
+            w.Settings.Theme = "light"; Look.Use("light"); w.Background = Look.Back; w.Settings.Skip.Add("Left out"); Is(!w.Settings.Muted, "sound is on to begin with"); w.Settings.Muted = true; /* no beeps while testing */ w.Show(); w.Home(); Pump(300); Shot(w, "1-welcome");
             var faces = w.FontFamily.GetTypefaces().Select(f => { GlyphTypeface g; return f.TryGetGlyphTypeface(out g) ? g.FontUri.LocalPath.ToLowerInvariant() : ""; }).ToList();
             Is(faces.Any(f => f.EndsWith("hostgrotesk-medium.ttf")) && faces.Any(f => f.EndsWith("hostgrotesk-bold.ttf")), "both weights of Host Grotesk load from inside the app");
             w.Open(root); Pump(2500); Shot(w, "2-home");
@@ -100,6 +100,7 @@ namespace Declutr
             w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
             }
             d = Start(w, i => !i.Folder.EndsWith("Clips"), "Everything else"); Pump(1200); Shot(w, "4-photo");
+            d.Press(Key.M, false, false); Is(!new Settings(Path.Combine(data, "ui")).Muted, "turning sound on is remembered"); d.Press(Key.M, false, false); Is(new Settings(Path.Combine(data, "ui")).Muted, "and so is turning it off");
             var first = d.Current; d.Press(Key.Left, false, false); Pump(90); Shot(w, "5-binning"); Pump(500);
             Is(first.Status == Status.Bin && File.Exists(first.Path), "left arrow bins, and the file stays where it is");
             var second = d.Current; d.Press(Key.Left, true, false); Is(d.Current == second, "holding the key down doesn't swipe on");

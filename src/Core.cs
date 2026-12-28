@@ -216,7 +216,7 @@ namespace Declutr
 
         public Dictionary<Act, Key> Keys = new Dictionary<Act, Key>(Defaults);
         public string Folder = "", Theme = "system";
-        public bool Muted = true, AutoPlay = true;
+        public bool Muted = false, AutoPlay = true;
         public List<string> Skip = new List<string>();
         readonly string file;
 

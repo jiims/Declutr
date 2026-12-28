@@ -385,7 +385,7 @@ namespace Declutr
             }
             var reset = Look.Quiet("Use the original keys", () => { Settings.Keys = new Dictionary<Act, Key>(Settings.Defaults); Settings.Save(); ShowSettings(); }); reset.HorizontalAlignment = HorizontalAlignment.Left; settingsBody.Children.Add(Look.Gap(reset, 0, 4, 0, 22));
             settingsBody.Children.Add(Look.Gap(Look.T("Playing and looks", 18, Look.Text, true), 4, 0, 0, 8));
-            Line("Videos start by themselves", Switch(Settings.AutoPlay, v => Settings.AutoPlay = v)); Line("Videos start with sound", Switch(!Settings.Muted, v => Settings.Muted = !v));
+            Line("Videos start by themselves", Switch(Settings.AutoPlay, v => Settings.AutoPlay = v)); Line("Sound in videos", Switch(!Settings.Muted, v => Settings.Muted = !v));
             Line("Colours", Look.Quiet(Settings.Theme == "dark" ? "Dark" : Settings.Theme == "light" ? "Light" : "Same as Windows", () => { Settings.Theme = Settings.Theme == "system" ? "light" : Settings.Theme == "light" ? "dark" : "system"; Settings.Save(); Paint(); ShowSettings(); }));
             settingsBody.Children.Add(Look.Gap(Look.T("Folders to leave out", 18, Look.Text, true), 4, 20, 0, 8));
             foreach (string s0 in Settings.Skip) { string s = s0; Line(s, Look.Quiet("Remove", () => { Settings.Skip.Remove(s); Settings.Save(); Again(); })); }
