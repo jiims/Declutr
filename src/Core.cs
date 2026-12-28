@@ -12,7 +12,7 @@ using System.Windows.Input;
 
 namespace Declutr
 {
-    enum Status { None, Keep, Bin, Later, Gone, Moved }     // Moved is only written to the log: gone from its folder, but no space saved
+    enum Status { None, Keep, Bin, Later, Gone, Moved, Filed, Shrunk }     // The last three are only written to the log. Moved: put with the files to delete. Filed: sent to a folder with the Move key. Shrunk: made smaller, with the size it saved.
 
     class Item
     {
@@ -101,34 +101,38 @@ namespace Declutr
     /// <summary>What happened on one day, or on several added up.</summary>
     class Tally
     {
-        public int Binned, Kept, Later, Cleared; public long BinnedBytes, ClearedBytes;
-        public int Swipes { get { return Binned + Kept + Later; } }
+        public int Binned, Kept, Later, Filed, Cleared, Shrunk; public long BinnedBytes, ClearedBytes;
+        public int Swipes { get { return Binned + Kept + Later + Filed; } }
         public void Count(Status s, long size, int by)
         {
-            if (s == Status.Bin) { Binned += by; BinnedBytes += by * size; } else if (s == Status.Keep) Kept += by; else if (s == Status.Later) Later += by;
-            else if (s == Status.Gone) { Cleared += by; ClearedBytes += by * size; }
+            if (s == Status.Bin) { Binned += by; BinnedBytes += by * size; } else if (s == Status.Keep) Kept += by; else if (s == Status.Later) Later += by; else if (s == Status.Filed) Filed += by;
+            else if (s == Status.Gone) { Cleared += by; ClearedBytes += by * size; } else if (s == Status.Shrunk) { Shrunk += by; ClearedBytes += by * size; }
         }
-        public void Add(Tally t) { Binned += t.Binned; Kept += t.Kept; Later += t.Later; Cleared += t.Cleared; BinnedBytes += t.BinnedBytes; ClearedBytes += t.ClearedBytes; }
+        public static bool Swipe(Status s) { return s == Status.Bin || s == Status.Keep || s == Status.Later || s == Status.Filed; }
     }
+
+    /// <summary>One choice, or one file that went. Off means it was undone or changed since, so it no longer counts.</summary>
+    class Event { public DateTime When, Written; public Status S; public long Size; public string Path; public bool Off; }
 
     /// <summary>Remembers every choice. One line is added per swipe, so a crash or power cut loses nothing.</summary>
     class Store : IDisposable
     {
-        class Row { public Status S; public long Size; public DateTime Written, Day; }
-        readonly Dictionary<string, Row> rows = new Dictionary<string, Row>(StringComparer.OrdinalIgnoreCase);
+        readonly Dictionary<string, Event> rows = new Dictionary<string, Event>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        readonly Dictionary<DateTime, Tally> days = new Dictionary<DateTime, Tally>();
-        readonly StreamWriter log, hashLog;
+        readonly List<Event> events = new List<Event>();
+        readonly Dictionary<string, string> looks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        readonly StreamWriter log, hashLog, lookLog;
         readonly object gate = new object();
         public readonly string Dir;
 
         public Store(string dir)
         {
             Dir = dir; Directory.CreateDirectory(dir);
-            string file = Path.Combine(dir, "choices.log"), hfile = Path.Combine(dir, "copies.log");
+            string file = Path.Combine(dir, "choices.log"), hfile = Path.Combine(dir, "copies.log"), lfile = Path.Combine(dir, "similar.log");
             foreach (var p in Lines(file, 5)) Apply(p);
             foreach (var p in Lines(hfile, 4)) hashes[p[3]] = p[0] + "\t" + p[1] + "\t" + p[2];
-            log = Open(file); hashLog = Open(hfile);
+            foreach (var p in Lines(lfile, 4)) looks[p[3]] = p[0] + "\t" + p[1] + "\t" + p[2];
+            log = Open(file); hashLog = Open(hfile); lookLog = Open(lfile);
         }
 
         static IEnumerable<string[]> Lines(string file, int parts)
@@ -162,17 +166,17 @@ namespace Declutr
 
         void Take(string path, Status s, long size, DateTime written, DateTime when)
         {
-            if (s == Status.Gone || s == Status.Moved) { On(when).Count(s, size, 1); rows.Remove(path); return; }
+            var e = new Event { When = when, Written = written, S = s, Size = size, Path = path };
+            if (s == Status.Gone || s == Status.Moved || s == Status.Shrunk) { events.Add(e); rows.Remove(path); return; }
             // A swipe that is undone or changed no longer counts. One made about an earlier file with this name does.
-            Row was; if (rows.TryGetValue(path, out was) && was.Size == size && Same(was.Written, written)) On(was.Day).Count(was.S, was.Size, -1);
+            Event was; if (rows.TryGetValue(path, out was) && was.Size == size && Same(was.Written, written)) was.Off = true;
             if (s == Status.None) { rows.Remove(path); return; }
-            On(when).Count(s, size, 1);
-            rows[path] = new Row { S = s, Size = size, Written = written, Day = when.Date };
+            events.Add(e); rows[path] = e;
         }
-        Tally On(DateTime d) { Tally t; if (!days.TryGetValue(d.Date, out t)) days[d.Date] = t = new Tally(); return t; }
 
+        public List<Event> Events() { lock (gate) return events.Where(e => !e.Off).ToList(); }
         /// <summary>Everything since that day, that day included.</summary>
-        public Tally Since(DateTime day) { lock (gate) { var sum = new Tally(); foreach (var d in days) if (d.Key >= day.Date) sum.Add(d.Value); return sum; } }
+        public Tally Since(DateTime day) { lock (gate) { var sum = new Tally(); foreach (var e in events) if (!e.Off && e.When >= day.Date) sum.Count(e.S, e.Size, 1); return sum; } }
         /// <summary>What waits in the Bin, in every folder that was ever opened.</summary>
         public void Waiting(out int n, out long bytes)
         {
@@ -184,8 +188,8 @@ namespace Declutr
         {
             lock (gate)
             {
-                Row r;
-                return rows.TryGetValue(i.Path, out r) && r.Size == i.Size && Same(r.Written, i.Written) ? r.S : Status.None;
+                Event r;
+                return rows.TryGetValue(i.Path, out r) && r.Size == i.Size && Same(r.Written, i.Written) ? (r.S == Status.Filed ? Status.Keep : r.S) : Status.None;
             }
         }
         public static bool Same(DateTime a, DateTime b) { return Math.Abs((a - b).TotalSeconds) <= 2; }
@@ -197,7 +201,7 @@ namespace Declutr
                 DateTime now = DateTime.Now;
                 log.WriteLine(now.Ticks + "\t" + s + "\t" + i.Size + "\t" + i.Written.Ticks + "\t" + i.Path);
                 Take(i.Path, s, i.Size, i.Written, now);
-                i.Status = s == Status.Moved ? Status.Gone : s;
+                i.Status = s == Status.Moved || s == Status.Filed || s == Status.Shrunk ? Status.Gone : s;
             }
         }
 
@@ -205,43 +209,48 @@ namespace Declutr
         {
             lock (gate)
             {
-                Tally t; DateTime d = DateTime.Today; int n = 0;
-                if (!days.TryGetValue(d, out t) || t.Swipes == 0) d = d.AddDays(-1);
-                while (days.TryGetValue(d, out t) && t.Swipes > 0) { n++; d = d.AddDays(-1); }
+                var days = new HashSet<DateTime>(events.Where(e => !e.Off && Tally.Swipe(e.S)).Select(e => e.When.Date));
+                DateTime d = DateTime.Today; int n = 0; if (!days.Contains(d)) d = d.AddDays(-1);
+                while (days.Contains(d)) { n++; d = d.AddDays(-1); }
                 return n;
             }
         }
 
-        public string Hash(Item i)
+        public string Hash(Item i) { return Known(hashes, i); }
+        public void SetHash(Item i, string hash) { Know(hashes, hashLog, i, hash); }
+        public string Look(Item i) { return Known(looks, i); }
+        public void SetLook(Item i, string look) { Know(looks, lookLog, i, look); }
+        string Known(Dictionary<string, string> all, Item i)
         {
             lock (gate)
             {
                 string v; string head = i.Size + "\t" + i.Written.Ticks + "\t";
-                return hashes.TryGetValue(i.Path, out v) && v.StartsWith(head) ? v.Substring(head.Length) : null;
+                return all.TryGetValue(i.Path, out v) && v.StartsWith(head) ? v.Substring(head.Length) : null;
             }
         }
-        public void SetHash(Item i, string hash)
+        void Know(Dictionary<string, string> all, StreamWriter to, Item i, string what)
         {
             lock (gate)
             {
-                string v = i.Size + "\t" + i.Written.Ticks + "\t" + hash;
-                hashes[i.Path] = v; hashLog.WriteLine(v + "\t" + i.Path);
+                string v = i.Size + "\t" + i.Written.Ticks + "\t" + what;
+                if (closed) return; all[i.Path] = v; to.WriteLine(v + "\t" + i.Path);
             }
         }
-        public void Dispose() { log.Dispose(); hashLog.Dispose(); }
+        bool closed;
+        public void Dispose() { lock (gate) { closed = true; log.Dispose(); hashLog.Dispose(); lookLog.Dispose(); } }
     }
 
-    enum Act { Bin, Keep, Later, Undo, Play, Mute, Open, Show }
+    enum Act { Bin, Keep, Later, Undo, Play, Mute, Open, Show, Move }
 
     class Settings
     {
         public static readonly Dictionary<Act, Key> Defaults = new Dictionary<Act, Key> {
             { Act.Bin, Key.Left }, { Act.Keep, Key.Right }, { Act.Later, Key.Up }, { Act.Undo, Key.Down },
-            { Act.Play, Key.Space }, { Act.Mute, Key.M }, { Act.Open, Key.Enter }, { Act.Show, Key.E } };
+            { Act.Play, Key.Space }, { Act.Mute, Key.M }, { Act.Open, Key.Enter }, { Act.Show, Key.E }, { Act.Move, Key.F } };
 
         public Dictionary<Act, Key> Keys = new Dictionary<Act, Key>(Defaults);
-        public string Folder = "", Theme = "system", LastVersion = "";
-        public bool Muted = false, AutoPlay = true, Updates = true;
+        public string Folder = "", Theme = "system", LastVersion = "", MoveTo = "";
+        public bool Muted = false, AutoPlay = true, Updates = true, FullSize = false;
         public List<string> Skip = new List<string>();
         readonly string file;
 
@@ -249,6 +258,7 @@ namespace Declutr
         {
             file = Path.Combine(dir, "settings.txt");
             if (!File.Exists(file)) return;
+            bool move = false;
             foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
             {
                 int eq = line.IndexOf('='); if (eq < 1) continue;
@@ -260,15 +270,19 @@ namespace Declutr
                 else if (k == "autoplay") AutoPlay = v == "yes";
                 else if (k == "updates") Updates = v == "yes";
                 else if (k == "version") LastVersion = v;
+                else if (k == "moveto") MoveTo = v;
+                else if (k == "fullsize") FullSize = v == "yes";
                 else if (k == "skip") { if (v != "") Skip.Add(v); }
-                else if (k.StartsWith("key.") && Enum.TryParse(k.Substring(4), out a) && Enum.TryParse(v, out key) && Allowed(key)) Keys[a] = key;
+                else if (k.StartsWith("key.") && Enum.TryParse(k.Substring(4), out a) && Enum.TryParse(v, out key) && Allowed(key)) { Keys[a] = key; if (a == Act.Move) move = true; }
             }
+            // The Move key came later. Someone who already uses F for something else keeps that.
+            if (!move) Keys[Act.Move] = new[] { Key.F, Key.G, Key.V, Key.T, Key.B, Key.N, Key.H, Key.J, Key.K }.First(x => !Keys.Any(o => o.Key != Act.Move && o.Value == x));
             if (Keys.Values.Distinct().Count() != Keys.Count) Keys = new Dictionary<Act, Key>(Defaults);
         }
 
         public void Save()
         {
-            var o = new List<string> { "folder=" + Folder, "theme=" + Theme, "muted=" + (Muted ? "yes" : "no"), "autoplay=" + (AutoPlay ? "yes" : "no"), "updates=" + (Updates ? "yes" : "no"), "version=" + LastVersion };
+            var o = new List<string> { "folder=" + Folder, "theme=" + Theme, "muted=" + (Muted ? "yes" : "no"), "autoplay=" + (AutoPlay ? "yes" : "no"), "updates=" + (Updates ? "yes" : "no"), "version=" + LastVersion, "moveto=" + MoveTo, "fullsize=" + (FullSize ? "yes" : "no") };
             o.AddRange(Skip.Select(s => "skip=" + s));
             o.AddRange(Keys.Select(k => "key." + k.Key + "=" + k.Value));
             File.WriteAllLines(file, o, new UTF8Encoding(false));
@@ -319,6 +333,7 @@ namespace Declutr
         }
         public void Stop() { stop = true; }
         public void Wait() { thread.Join(); }
+        public void Add(Item i) { lock (items) items.Add(i); }
         public List<Item> Snapshot() { lock (items) return new List<Item>(items); }
 
         void Walk(Store store, HashSet<string> skip)

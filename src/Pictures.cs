@@ -81,11 +81,15 @@ namespace Declutr
 
         static FileStream Open(string p) { return new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
 
-        static BitmapSource Large(string path, int max)
+        /// <summary>For comparing photos. Also says how big the photo really is, or 0 when only a preview could be had.</summary>
+        public static BitmapSource Decode(string path, int max, out int w, out int h) { w = h = 0; return (Media.NeedsShell(path) ? null : Large(path, max, out w, out h)) ?? Shell(path, max); }
+        static BitmapSource Large(string path, int max) { int w, h; return Large(path, max, out w, out h); }
+        static BitmapSource Large(string path, int max, out int w, out int h)
         {
+            w = h = 0;
             try
             {
-                int w, h, turn = 1;
+                int turn = 1;
                 using (var f = Open(path))
                 {
                     var frame = BitmapDecoder.Create(f, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
@@ -105,6 +109,7 @@ namespace Declutr
                 if (turn == 2 || turn == 4 || turn == 5 || turn == 7) t.Children.Add(new ScaleTransform(-1, 1));
                 double a = turn == 3 || turn == 4 ? 180 : turn == 6 || turn == 7 ? 90 : turn == 8 || turn == 5 ? 270 : 0;
                 if (a != 0) t.Children.Add(new RotateTransform(a));
+                if (a == 90 || a == 270) { int x = w; w = h; h = x; }
                 if (t.Children.Count == 0) return b;
                 var r = new CachedBitmap(new TransformedBitmap(b, t), BitmapCreateOptions.None, BitmapCacheOption.OnLoad); r.Freeze(); return r;
             }
@@ -133,13 +138,13 @@ namespace Declutr
 
     static class FolderPicker
     {
-        public static string Ask(Window owner, string start)
+        public static string Ask(Window owner, string start, string title = "Choose a folder with photos and videos")
         {
             var d = (IFileOpenDialog)new FileOpenDialog();
             try
             {
                 uint o; d.GetOptions(out o); d.SetOptions(o | 0x20 | 0x40);       // folders only, real ones only
-                d.SetTitle("Choose a folder with photos and videos");
+                d.SetTitle(title);
                 IShellItem at; Guid iid = typeof(IShellItem).GUID;
                 if (!string.IsNullOrEmpty(start) && Directory.Exists(start) && Recycle.SHCreateItemFromParsingName(start, IntPtr.Zero, ref iid, out at) == 0) d.SetFolder(at);
                 if (d.Show(new WindowInteropHelper(owner).Handle) != 0) return null;

@@ -1,0 +1,97 @@
+// Finds photos that look nearly the same, such as several shots of one moment. Everything is compared on this PC.
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using System.Threading;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+
+namespace Declutr
+{
+    /// <summary>What one photo looks like, boiled down to a few numbers.</summary>
+    class Looks
+    {
+        public ulong Across, Down; public int W, H, Sharp, Contrast; public byte[] Tint;      // Across, Down: where it gets darker, on a tiny grid
+
+        public static Looks Of(string path)
+        {
+            int w, h; var b = Pictures.Decode(path, 480, out w, out h); if (b == null) return null;
+            var c = new FormatConvertedBitmap(b, PixelFormats.Bgra32, null, 0); int cw = c.PixelWidth, ch = c.PixelHeight; if (cw < 16 || ch < 16) return null;
+            var px = new byte[cw * ch * 4]; c.CopyPixels(px, cw * 4, 0); var g = new int[cw * ch]; long sum = 0; double sq = 0; var tint = new long[12]; var tn = new int[4];
+            for (int y = 0, n = 0; y < ch; y++) for (int x = 0; x < cw; x++, n++)
+            {
+                int o = n * 4, v = g[n] = (px[o] * 29 + px[o + 1] * 150 + px[o + 2] * 77) >> 8; sum += v; sq += v * v;
+                int q = (y * 2 / ch) * 2 + x * 2 / cw; tint[q * 3] += px[o]; tint[q * 3 + 1] += px[o + 1]; tint[q * 3 + 2] += px[o + 2]; tn[q]++;
+            }
+            double mean = sum / (double)g.Length; var l = new Looks { W = w, H = h, Contrast = (int)Math.Sqrt(Math.Max(0, sq / g.Length - mean * mean)), Tint = tint.Select((t, i) => (byte)(t / tn[i / 3])).ToArray() };
+            long edge = 0; for (int y = 1; y < ch - 1; y++) for (int x = 1; x < cw - 1; x++) { int n = y * cw + x; edge += Math.Abs(4 * g[n] - g[n - 1] - g[n + 1] - g[n - cw] - g[n + cw]); }
+            l.Sharp = (int)(edge * 10 / g.Length);
+            var a = Small(g, cw, ch, 9, 8); var d = Small(g, cw, ch, 8, 9);
+            for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) { if (a[y * 9 + x] > a[y * 9 + x + 1]) l.Across |= 1UL << (y * 8 + x); if (d[y * 8 + x] > d[y * 8 + 8 + x]) l.Down |= 1UL << (y * 8 + x); }
+            return l;
+        }
+        static double[] Small(int[] g, int w, int h, int tw, int th)
+        {
+            var s = new double[tw * th]; var n = new int[tw * th]; for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { int k = (y * th / h) * tw + x * tw / w; s[k] += g[y * w + x]; n[k]++; }
+            for (int k = 0; k < s.Length; k++) s[k] /= n[k]; return s;
+        }
+
+        public override string ToString() { return string.Join(" ", Across.ToString("x"), Down.ToString("x"), W, H, Sharp, Contrast, BitConverter.ToString(Tint).Replace("-", "")); }
+        public static Looks Read(string s)
+        {
+            var p = (s ?? "").Split(' '); if (p.Length != 7 || p[6].Length != 24) return null; var l = new Looks { Tint = new byte[12] };
+            if (!ulong.TryParse(p[0], NumberStyles.HexNumber, null, out l.Across) || !ulong.TryParse(p[1], NumberStyles.HexNumber, null, out l.Down) || !int.TryParse(p[2], out l.W) || !int.TryParse(p[3], out l.H) || !int.TryParse(p[4], out l.Sharp) || !int.TryParse(p[5], out l.Contrast)) return null;
+            for (int n = 0; n < 12; n++) if (!byte.TryParse(p[6].Substring(n * 2, 2), NumberStyles.HexNumber, null, out l.Tint[n])) return null; return l;
+        }
+
+        static int Bits(ulong v) { v -= (v >> 1) & 0x5555555555555555; v = (v & 0x3333333333333333) + ((v >> 2) & 0x3333333333333333); return (int)((((v + (v >> 4)) & 0x0F0F0F0F0F0F0F0F) * 0x0101010101010101) >> 56); }
+        /// <summary>Strict for any two photos, a little looser for two taken within ten minutes of each other.</summary>
+        public static bool Alike(Looks a, Looks b, bool close)
+        {
+            int most = close ? 24 : 10, d = Bits(a.Across ^ b.Across); if (d > most) return false; d += Bits(a.Down ^ b.Down); if (d > most) return false;
+            if (a.W > 0 && b.W > 0) { double r = a.W / (double)a.H / (b.W / (double)b.H); if (r > 1.12 || r < 0.89) return false; }
+            for (int n = 0; n < 12; n++) if (Math.Abs(a.Tint[n] - b.Tint[n]) > 30) return false; return true;
+        }
+    }
+
+    class Similar
+    {
+        public List<List<Item>> Groups = new List<List<Item>>(); public volatile bool Done, Stop; int read, total;
+        public double Progress { get { return total == 0 ? 0 : read / (double)total; } }
+
+        public void Start(List<Item> all, Store store)
+        {
+            var t = new Thread(() => { try { Run(all, store); } finally { Done = true; } }); t.IsBackground = true; t.Priority = ThreadPriority.BelowNormal; t.Start();
+        }
+        public void Run(List<Item> all, Store store)
+        {
+            // Screenshots are left out: two pages of text look alike when they are this small.
+            var photos = all.Where(i => !i.Video && !i.Screenshot && !i.Missing && i.Status != Status.Gone).OrderBy(i => i.Written).ThenBy(i => i.Path).ToList(); var looks = new Looks[photos.Count]; total = photos.Count; int at = -1;
+            var hands = Enumerable.Range(0, Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2))).Select(n => new Thread(() =>
+            {
+                int k; while (!Stop && (k = Interlocked.Increment(ref at)) < photos.Count)
+                {
+                    var i = photos[k]; string known = store.Look(i); Looks l = Looks.Read(known);
+                    if (known == null) { try { l = Looks.Of(i.Path); } catch (Exception) { l = null; } store.SetLook(i, l == null ? "-" : l.ToString()); }      // a broken photo is only left out
+                    looks[k] = l != null && l.Contrast >= 5 ? l : null; Interlocked.Increment(ref read);
+                }
+            })).ToList();
+            foreach (var h in hands) { h.IsBackground = true; h.Priority = ThreadPriority.BelowNormal; h.SetApartmentState(ApartmentState.STA); h.Start(); } foreach (var h in hands) h.Join();
+            if (Stop) return; Groups = Group(photos, looks, () => Stop);
+        }
+
+        /// <summary>Every photo in a group is like the group's first one, so a long row of small changes doesn't end up as one group.</summary>
+        public static List<List<Item>> Group(List<Item> photos, Looks[] looks, Func<bool> stop)
+        {
+            var k = Enumerable.Range(0, photos.Count).Where(n => looks[n] != null).ToArray(); var l = k.Select(n => looks[n]).ToArray(); var when = k.Select(n => photos[n].Written.Ticks).ToArray(); var used = new bool[k.Length]; var o = new List<List<Item>>();
+            for (int a = 0; a < k.Length; a++)
+            {
+                if (used[a]) continue; if (stop()) return o; List<int> g = null; Looks la = l[a]; long near = when[a] + TimeSpan.TicksPerMinute * 10;
+                for (int b = a + 1; b < k.Length; b++) if (!used[b] && Looks.Alike(la, l[b], when[b] <= near)) { if (g == null) g = new List<int> { a }; g.Add(b); used[b] = true; }
+                if (g != null) o.Add(g.OrderByDescending(n => photos[k[n]].Status == Status.Keep).ThenByDescending(n => (long)l[n].W * l[n].H).ThenByDescending(n => l[n].Sharp).ThenByDescending(n => photos[k[n]].Size).Select(n => photos[k[n]]).ToList());
+            }
+            return o.Where(g => g.Any(i => i.Status == Status.None)).OrderByDescending(g => g.Sum(i => i.Size) - g[0].Size).ToList();
+        }
+    }
+}

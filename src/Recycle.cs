@@ -74,6 +74,31 @@ namespace Declutr
             catch (UnauthorizedAccessException) { return Fate.Failed; }
         }
 
+        /// <summary>For the Move key. Nothing is overwritten: a second file with the same name gets a number.</summary>
+        public static Fate MoveTo(Item i, string folder, out string to)
+        {
+            to = null;
+            try
+            {
+                Fate c = Check(i); if (c != Fate.Recycled) return c; if (!Directory.Exists(folder)) return Fate.Failed;
+                string name = Path.GetFileNameWithoutExtension(i.Path), ext = Path.GetExtension(i.Path); to = Path.Combine(folder, name + ext); for (int n = 2; File.Exists(to); n++) to = Path.Combine(folder, name + " (" + n + ")" + ext);
+                Patient(i.Path, to); return Fate.Moved;
+            }
+            catch (IOException) { return Fate.Failed; }
+            catch (UnauthorizedAccessException) { return Fate.Failed; }
+        }
+        public static bool MoveBack(string from, string to)
+        {
+            try { if (!File.Exists(from) || File.Exists(to)) return false; Directory.CreateDirectory(Path.GetDirectoryName(to)); Patient(from, to); return true; }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+        }
+        /// <summary>A preview or the player may still hold the file for a moment.</summary>
+        static void Patient(string from, string to)
+        {
+            for (int n = 0; ; n++) try { File.Move(from, to); return; } catch (IOException e) { if ((e.HResult & 0xFFFF) != 32 || n >= 15) throw; System.Threading.Thread.Sleep(150); }
+        }
+
         internal class Room
         {
             public bool HasBin; public long Capacity, Used;

@@ -28,6 +28,16 @@ vid(p("Clips", "wide clip.mp4"), "-c:v", "libx264", "-c:a", "aac", "-b:v", "6M")
 vid(p("Clips", "hevc clip.mp4"), "-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1", "-c:a", "aac")
 vid(p("Clips", "mkv clip.mkv"), "-c:v", "libx264", "-c:a", "aac")
 subprocess.run(["ffmpeg", "-v", "error", "-display_rotation", "-90", "-i", p("Clips", "wide clip.mp4"), "-c", "copy", p("Clips", "phone turned.mov")], check=True)
+# one scene shot four times (moved a little, brighter, smaller, blurred), and one other scene
+from PIL import ImageFilter, ImageEnhance
+def scene(seed):
+    r = random.Random(seed); im = Image.new("RGB", (1300, 900), (r.randrange(60, 200), r.randrange(60, 200), r.randrange(60, 200))); d = ImageDraw.Draw(im)
+    for n in range(40):
+        x, y, s = r.randrange(1300), r.randrange(900), r.randrange(60, 320); (d.ellipse if n % 2 else d.rectangle)((x, y, x + s, y + s), fill=(r.randrange(256), r.randrange(256), r.randrange(256)))
+    return im
+a = scene(5)
+for n, im in enumerate([a.crop((40, 30, 1240, 830)).filter(ImageFilter.GaussianBlur(5)), a.crop((48, 34, 1248, 834)), ImageEnhance.Brightness(a.crop((36, 40, 1236, 840))).enhance(1.08), a.crop((40, 30, 1240, 830)).resize((600, 400))]): im.save(p("Burst", "burst %d.jpg" % (n + 1)), quality=90)
+scene(6).crop((40, 30, 1240, 830)).save(p("Burst", "another scene.jpg"), quality=90)
 pic(p("_Swiped to delete", "old.jpg"), 300, 300, "red", "skip me"); pic(p("Left out", "x.jpg"), 300, 300, "red", "skip me")
 pic(p("Clips", "hidden.jpg"), 300, 300, "red", "hidden"); subprocess.run(["attrib", "+h", p("Clips", "hidden.jpg")])
 subprocess.run(["cmd", "/c", "mklink", "/J", os.path.join(root, "link to trips"), os.path.join(root, "Trips")], stdout=subprocess.DEVNULL)

@@ -12,17 +12,18 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Shell;
 using System.Windows.Threading;
 
 namespace Declutr
 {
-    class MainWindow : Window
+    partial class MainWindow : Window
     {
         public readonly Store Store; public readonly Settings Settings; public readonly Pictures Pics;
         public Scanner Scan = new Scanner(""); public Updater Updater; public bool Restart;
         Copies copies;
         readonly Grid page = new Grid(), over = new Grid();
-        readonly DispatcherTimer beat;
+        readonly DispatcherTimer beat; const double BarHeight = 36; readonly DockPanel bar = new DockPanel();
         Action refresh; bool sawDone; Act? listening;
         List<Item> snap = new List<Item>();
         public Deck Deck { get { return page.Children.Count > 0 ? page.Children[0] as Deck : null; } }
@@ -30,13 +31,17 @@ namespace Declutr
         public MainWindow(string dataDir, string folder)
         {
             Store = new Store(dataDir); Settings = new Settings(dataDir); Pics = new Pictures(Dispatcher);
-            Title = App.Name; Width = 1180; Height = 860; MinWidth = 820; MinHeight = 640; WindowStartupLocation = WindowStartupLocation.CenterScreen;
+            Title = App.Name + " " + App.Version; Width = 1180; Height = 860; MinWidth = 900; MinHeight = 640; WindowStartupLocation = WindowStartupLocation.CenterScreen;
             FontFamily = Look.Letters(dataDir); UseLayoutRounding = true; AllowDrop = true;
-            var root = new Grid(); root.Children.Add(page); root.Children.Add(over); Content = root;
-            Paint();
+            var inside = new Grid(); inside.Children.Add(page); inside.Children.Add(over);
+            var root = new Grid(); root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(BarHeight) }); root.RowDefinitions.Add(new RowDefinition()); root.Children.Add(bar); root.Children.Add(Look.At(inside, 1)); Content = root;
+            WindowChrome.SetWindowChrome(this, new WindowChrome { CaptionHeight = BarHeight - 6, ResizeBorderThickness = new Thickness(6), GlassFrameThickness = new Thickness(0, 0, 0, 1), CornerRadius = new CornerRadius(0), UseAeroCaptionButtons = false });
+            // A maximised window hangs a little over the edges of the screen, so pull its contents back in.
+            StateChanged += (s, e) => { var b = SystemParameters.WindowResizeBorderThickness; root.Margin = WindowState == WindowState.Maximized ? b : new Thickness(0); PaintBar(); };
+            Mover = new Mover(Dispatcher, Store) { Busy = Work }; Paint();
             PreviewKeyDown += OnKey;
             Drop += (s, e) => { var f = e.Data.GetData(DataFormats.FileDrop) as string[]; if (f != null && f.Length > 0) Open(Directory.Exists(f[0]) ? f[0] : Path.GetDirectoryName(f[0])); };
-            Closed += (s, e) => { if (Deck != null) Deck.Leave(); Scan.Stop(); if (copies != null) copies.Stop = true; Store.Dispose(); };
+            Closed += (s, e) => { if (Deck != null) Deck.Leave(); Scan.Stop(); if (copies != null) copies.Stop = true; if (similar != null) similar.Stop = true; if (Shrinker != null) Shrinker.Stop = true; Store.Dispose(); };
             beat = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) }; beat.Tick += (s, e) => Beat(); beat.Start();
             string start = !string.IsNullOrEmpty(folder) ? folder : Settings.Folder;
             if (Directory.Exists(start)) Open(start); else Welcome();
@@ -63,7 +68,24 @@ namespace Declutr
                 : f == Found.NotGenuine ? "The new version couldn't be checked, so it wasn't installed." : "There is a new version, but this folder can't be changed. Download it from GitHub."));
         }
 
-        void Paint() { Look.Use(Settings.Theme); Background = Look.Back; Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ThinScroll(); }
+        public void Paint() { Look.Use(Settings.Theme); Background = Look.Back; Resources[typeof(System.Windows.Controls.Primitives.ScrollBar)] = Look.ThinScroll(); PaintBar(); }
+        /// <summary>The window's own bar: grey in the dark look and white in the light one. Windows 10 can't colour its bar for one app.</summary>
+        void PaintBar()
+        {
+            bar.Children.Clear(); bar.Background = Look.Bar;
+            var buttons = Look.Row(BarButton("M0,5 H10", "Minimise", () => WindowState = WindowState.Minimized, false), WindowState == WindowState.Maximized ? BarButton("M0,3 H7 V10 H0 Z M3,3 V0 H10 V7 H7", "Restore", () => WindowState = WindowState.Normal, false) : BarButton("M0,0 H10 V10 H0 Z", "Maximise", () => WindowState = WindowState.Maximized, false), BarButton("M0,0 L10,10 M10,0 L0,10", "Close", Close, true));
+            DockPanel.SetDock(buttons, Dock.Right); bar.Children.Add(buttons);
+            var icon = System.Drawing.Icon.ExtractAssociatedIcon(System.Reflection.Assembly.GetExecutingAssembly().Location); var picture = System.Windows.Interop.Imaging.CreateBitmapSourceFromHIcon(icon.Handle, Int32Rect.Empty, BitmapSizeOptions.FromEmptyOptions()); picture.Freeze(); icon.Dispose();
+            var name = Look.T(Title, 13, Look.Text); name.VerticalAlignment = VerticalAlignment.Center; var small = new Image { Source = picture, Width = 18, Height = 18, Margin = new Thickness(12, 0, 8, 0) }; RenderOptions.SetBitmapScalingMode(small, BitmapScalingMode.HighQuality);
+            bar.Children.Add(Look.Row(small, name));
+        }
+        static Border BarButton(string shape, string says, Action go, bool red)
+        {
+            var p = new System.Windows.Shapes.Path { Data = Geometry.Parse(shape), Stroke = Look.Text, StrokeThickness = 1, SnapsToDevicePixels = true, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+            var b = new Border { Width = 46, Background = Brushes.Transparent, Child = p, ToolTip = says }; System.Windows.Automation.AutomationProperties.SetName(b, says); WindowChrome.SetIsHitTestVisibleInChrome(b, true); bool down = false;
+            b.MouseEnter += (s, e) => { b.Background = red ? Look.CloseRed : Look.Hair; if (red) p.Stroke = Look.White; }; b.MouseLeave += (s, e) => { down = false; b.Background = Brushes.Transparent; p.Stroke = Look.Text; };
+            b.MouseLeftButtonDown += (s, e) => { down = true; e.Handled = true; }; b.MouseLeftButtonUp += (s, e) => { if (down) { down = false; go(); } }; return b;
+        }
 
         // ----- the files -----
         public IEnumerable<Item> Items() { return snap; }
@@ -77,7 +99,8 @@ namespace Declutr
 
         public void Open(string folder)
         {
-            Scan.Stop(); if (copies != null) { copies.Stop = true; copies = null; }
+            if (Shrinker != null && Shrinker.Going) { Toast("Wait until the videos are done, or stop them first."); return; }
+            Scan.Stop(); if (copies != null) { copies.Stop = true; copies = null; } if (similar != null) { similar.Stop = true; similar = null; } if (Shrinker != null) { Shrinker.Stop = true; Shrinker = null; }
             Scan = new Scanner(Path.GetFullPath(folder)); snap = new List<Item>(); sawDone = false;
             Settings.Folder = Scan.Root; Settings.Save();
             Scan.Start(Store, Settings.Skip); Home();
@@ -99,18 +122,18 @@ namespace Declutr
         void OnKey(object s, KeyEventArgs e)
         {
             Key k = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (over.Children.Count > 0 && over.Tag != null) { if (k == Key.Escape && (string)over.Tag == "ask") CloseAsk(); else if ((string)over.Tag == "ask") return; e.Handled = true; return; }
+            if (over.Children.Count > 0 && over.Tag != null) { if (LargeKey != null && (string)over.Tag == "large") LargeKey(k); else if (k == Key.Escape && (string)over.Tag == "ask") CloseAsk(); else if ((string)over.Tag == "ask") return; e.Handled = true; return; }
             if (listening != null)
             {
                 e.Handled = true; Act a = listening.Value;
-                if (k == Key.Escape) { listening = null; ShowSettings(); return; }
-                if (Settings.SetKey(a, k)) { Settings.Save(); listening = null; ShowSettings(); }
+                if (k == Key.Escape) { listening = null; ShowSettingsBody(); return; }
+                if (Settings.SetKey(a, k)) { Settings.Save(); listening = null; ShowSettingsBody(); }
                 return;
             }
             if (Deck != null)
             {
                 if (k == Key.Escape) { Home(); e.Handled = true; }
-                else if ((Keyboard.Modifiers & ModifierKeys.Alt) == 0) e.Handled = Deck.Press(k, e.IsRepeat, (Keyboard.Modifiers & ModifierKeys.Control) != 0);
+                else if ((Keyboard.Modifiers & ModifierKeys.Alt) == 0) e.Handled = Deck.Press(k, e.IsRepeat, (Keyboard.Modifiers & ModifierKeys.Control) != 0, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
             }
             else if (k == Key.Escape && Scan.Root != "") { Home(); e.Handled = true; }
         }
@@ -141,9 +164,9 @@ namespace Declutr
                     if (!Fresh(i)) continue;
                     if (i.Video) { vid++; vidB += i.Size; } else { pho++; phoB += i.Size; if (i.Screenshot) { sho++; shoB += i.Size; } }
                 }
-                string sig = string.Join("|", all, allB, vid, pho, sho, bin, lat, Scan.Done, Width, Updater == null ? null : Updater.NewVersion); if (sig == shown) return; shown = sig;
+                string sig = string.Join("|", all, allB, vid, pho, sho, bin, lat, Scan.Done, Width, Shrinker != null && Shrinker.Going, Updater == null ? null : Updater.NewVersion); if (sig == shown) return; shown = sig;
                 var g = new Grid { MaxWidth = 1060 };
-                for (int n = 0; n < 4; n++) g.ColumnDefinitions.Add(new ColumnDefinition());
+                for (int n = 0; n < 5; n++) g.ColumnDefinitions.Add(new ColumnDefinition());
                 foreach (var h in new[] { GridLength.Auto, new GridLength(1.35, GridUnitType.Star), new GridLength(1, GridUnitType.Star), new GridLength(1, GridUnitType.Star), GridLength.Auto }) g.RowDefinitions.Add(new RowDefinition { Height = h });
 
                 var head = new DockPanel { Margin = new Thickness(6, 0, 6, 14) };
@@ -153,21 +176,23 @@ namespace Declutr
                 string take = all == 0 ? (Scan.Done ? "No photos or videos found in " : "Looking in ") + Scan.Root : (Scan.Done ? "" : "Still looking. So far, ") + Say.Files(all) + (all == 1 ? " takes up " : " take up ") + Say.Bytes(allB) + " in " + Scan.Root;
                 var sub = Look.T(take, 15, Look.Soft); sub.ToolTip = Scan.Root;
                 head.Children.Add(Look.Col(Look.T(App.Name, 34, Look.Text, true), sub));
-                g.Children.Add(Look.At(head, 0, 0, 4));
+                g.Children.Add(Look.At(head, 0, 0, 5));
 
                 var top = snap.Where(Fresh).OrderByDescending(i => i.Size).Take(20).ToList(); long topB = top.Sum(i => i.Size);
-                g.Children.Add(Look.At(Hero(top, topB), 1, 0, 4));
+                g.Children.Add(Look.At(Hero(top, topB), 1, 0, 5));
                 Tile(g, 2, 0, 1, Look.Blue, "Videos", vidB, vid, () => Swipe("Videos", i => i.Video));
                 Tile(g, 2, 1, 1, Look.Green, "Photos", phoB, pho, () => Swipe("Photos", i => !i.Video));
                 Tile(g, 2, 2, 1, Look.Lilac, "Screenshots", shoB, sho, () => Swipe("Screenshots", i => i.Screenshot));
                 Tile(g, 2, 3, 1, Look.Yellow, "Saved for later", latB, lat, () => Go(new Deck(this, "Saved for later", i => true, Order.Biggest, true)));
+                Tile(g, 2, 4, 1, Look.Pink, "Bin", binB, bin, ShowBin);
                 Plain(g, 0, "Months", "Go through one month", () => Groups(true));
                 Plain(g, 1, "Folders", "Go through one folder", () => Groups(false));
                 Plain(g, 2, "Exact copies", "Find files you have twice", ShowCopies);
-                Tile(g, 3, 3, 1, Look.Pink, "Bin", binB, bin, ShowBin);
+                Plain(g, 3, "Similar photos", "Keep the best of a few", ShowSimilar);
+                Plain(g, 4, "Shrink videos", Shrinker != null && Shrinker.Going ? "Working on it now" : "Make big ones smaller", ShowShrink);
                 var ever = Store.Since(DateTime.MinValue); string foot = Say.Count(ever.Swipes, "swipe", "swipes") + (ever.ClearedBytes > 0 ? "   ·   " + Say.Bytes(ever.ClearedBytes) + " cleared" : "") + (Store.Streak() > 1 ? "   ·   " + Store.Streak() + " days in a row" : "")
                     + (Scan.Online > 0 ? "   ·   " + Say.Files(Scan.Online) + " only online, left out" : "") + (Scan.Unreadable > 0 ? "   ·   " + Say.Count(Scan.Unreadable, "place", "places") + " Windows wouldn't open" : "");
-                g.Children.Add(Look.At(Look.Gap(Look.T(foot, 13, Look.Soft), 8, 12), 4, 0, 4));
+                g.Children.Add(Look.At(Look.Gap(Look.T(foot, 13, Look.Soft), 8, 12), 4, 0, 5));
                 host.Children.Clear(); host.Children.Add(g);
             };
             host.Margin = new Thickness(28, 24, 28, 18);
@@ -204,12 +229,12 @@ namespace Declutr
         void Tile(Grid g, int row, int col, int span, Brush back, string title, long bytes, int n, Action go)
         {
             var c = Look.Col(Look.T(title, 17, Look.Ink, true), Look.T(Say.Bytes(bytes), 28, Look.Ink, true, 2), Look.T(Say.Files(n), 14, Look.InkSoft)); c.VerticalAlignment = VerticalAlignment.Center;
-            Place(g, row, col, span, Look.Btn(c, back, go, 24, new Thickness(22, 10, 18, 10)));
+            Place(g, row, col, span, Look.Btn(c, back, go, 24, new Thickness(18, 8, 12, 8)));
         }
         void Plain(Grid g, int col, string title, string sub, Action go)
         {
-            var c = Look.Col(Look.T(title, 17, Look.Text, true), Look.T(sub, 14, Look.Soft, false, 2)); c.VerticalAlignment = VerticalAlignment.Center;
-            Place(g, 3, col, 1, Look.Btn(c, Look.Panel, go, 24, new Thickness(22, 10, 18, 10)));
+            var c = Look.Col(Look.T(title, 17, Look.Text, true), Look.Wrap(Look.T(sub, 14, Look.Soft, false, 2))); c.VerticalAlignment = VerticalAlignment.Center;
+            Place(g, 3, col, 1, Look.Btn(c, Look.Panel, go, 24, new Thickness(18, 8, 12, 8)));
         }
         static void Place(Grid g, int row, int col, int span, Button b) { b.HorizontalContentAlignment = HorizontalAlignment.Left; b.Margin = new Thickness(6); g.Children.Add(Look.At(b, row, col, span)); }
 
@@ -234,7 +259,7 @@ namespace Declutr
         Grid Frame(string title, string sub, UIElement body, params UIElement[] actions)
         {
             var g = new Grid { Margin = new Thickness(28, 22, 28, 18), MaxWidth = 1060 }; g.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); g.RowDefinitions.Add(new RowDefinition());
-            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 16) }; var back = Look.Round(Look.IBack, "Back (Esc)", Home); DockPanel.SetDock(back, Dock.Left); top.Children.Add(back);
+            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 16) }; var back = Look.Round(Look.IBack, "Back (Esc)", Home); back.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(back, Dock.Left); top.Children.Add(back);
             var acts = Look.Row(actions.Select(a => (UIElement)Look.Gap((FrameworkElement)a, 10)).ToArray()); acts.VerticalAlignment = VerticalAlignment.Center; DockPanel.SetDock(acts, Dock.Right); top.Children.Add(acts);
             top.Children.Add(Look.Gap(Look.Col(Look.T(title, 26, Look.Text, true), Look.Wrap(Look.T(sub, 14, Look.Soft))), 16, 0, 10));
             g.Children.Add(top); g.Children.Add(Look.At(body, 1)); return g;
@@ -353,13 +378,13 @@ namespace Declutr
         void Empty(List<Item> list, bool toFolder)
         {
             var words = Look.T("", 16, Look.Text, true); bool stop = false; string root = Scan.Root;
-            var c = Look.Col(words, Look.Gap(Look.Quiet("Stop", () => stop = true), 0, 16)); Cover(c, "busy");
+            var c = Look.Col(words, Look.Gap(Look.Quiet("Stop", () => stop = true), 0, 16)); Cover(c, "busy"); Work(1);
             var t = new Thread(() =>
             {
                 int ok = 0, bad = 0, n = 0; long bytes = 0;
                 foreach (var i in list)
                 {
-                    if (stop) break; n++; int at = n; Dispatcher.BeginInvoke(new Action(() => words.Text = (toFolder ? "Moving " : "Emptying ") + at.ToString("N0") + " of " + list.Count.ToString("N0")));
+                    if (stop || leaving) break; n++; int at = n; Dispatcher.BeginInvoke(new Action(() => words.Text = (toFolder ? "Moving " : "Emptying ") + at.ToString("N0") + " of " + list.Count.ToString("N0")));
                     Fate f = toFolder ? Recycle.MoveToPile(i, root) : Recycle.Send(i);
                     if (f == Fate.Recycled || f == Fate.Moved) { ok++; bytes += i.Size; Store.Set(i, f == Fate.Moved ? Status.Moved : Status.Gone); }
                     else if (f == Fate.Missing) { i.Missing = true; Store.Set(i, Status.None); }
@@ -369,43 +394,18 @@ namespace Declutr
                 {
                     CloseAsk(); ShowBin();
                     string say = Say.Files(ok) + " (" + Say.Bytes(bytes) + (toFolder ? ") moved to the folder." : ") sent to the Windows Recycle Bin.") + (bad > 0 ? " " + Say.Files(bad) + " stayed here, each with the reason." : "");
-                    Toast(say); Emptied(say);
+                    Toast(say); Emptied(say); Work(-1);
                 }));
             });
             t.SetApartmentState(ApartmentState.STA); t.Start();      // not a background thread: closing the window lets the current file finish
         }
 
         // ----- stats -----
+        public Report Report;
         void ShowStats()
         {
-            var ever = Store.Since(DateTime.MinValue); int waitN, streak = Store.Streak(); long waitB; Store.Waiting(out waitN, out waitB);
-            var g = new Grid(); for (int n = 0; n < 4; n++) g.ColumnDefinitions.Add(new ColumnDefinition());
-            for (int n = 0; n < 3; n++) g.RowDefinitions.Add(new RowDefinition { Height = n == 0 ? new GridLength(170) : n == 1 ? new GridLength(130) : GridLength.Auto });
-            Number(g, 0, 0, 2, Look.Green, "Space cleared", Say.Bytes(ever.ClearedBytes), Say.Files(ever.Cleared) + " sent to the Windows Recycle Bin. The space is free once you empty that too.", 46);
-            Number(g, 0, 2, 2, Look.Pink, "Waiting in the Bin", Say.Bytes(waitB), Say.Files(waitN) + " in all your folders. Empty the Bin to clear them.", 46);
-            Number(g, 1, 0, 1, Look.Pink, "Binned", ever.Binned.ToString("N0"), Say.Bytes(ever.BinnedBytes), 30);
-            Number(g, 1, 1, 1, Look.Blue, "Kept", ever.Kept.ToString("N0"), "", 30);
-            Number(g, 1, 2, 1, Look.Lilac, "Saved for later", ever.Later.ToString("N0"), "", 30);
-            Number(g, 1, 3, 1, Look.Yellow, "Days in a row", streak.ToString("N0"), streak == 0 ? "Swipe one to start" : "", 30);
-            var table = new Grid { Margin = new Thickness(18, 12, 18, 12) }; string[] heads = { "", "Swiped", "Binned", "Kept", "Space cleared" };
-            foreach (string h in heads) table.ColumnDefinitions.Add(new ColumnDefinition());
-            var lines = new List<string[]> { heads }; DateTime day = DateTime.Today;
-            foreach (var p in new[] { Tuple.Create("Today", day), Tuple.Create("Last 7 days", day.AddDays(-6)), Tuple.Create("Last 30 days", day.AddDays(-29)), Tuple.Create("Since the start", DateTime.MinValue) })
-            {
-                var t = Store.Since(p.Item2); lines.Add(new[] { p.Item1, t.Swipes.ToString("N0"), t.Binned.ToString("N0"), t.Kept.ToString("N0"), Say.Bytes(t.ClearedBytes) });
-            }
-            for (int r = 0; r < lines.Count; r++)
-            {
-                table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-                for (int c = 0; c < heads.Length; c++) table.Children.Add(Look.At(Look.Gap(Look.T(lines[r][c], 15, r == 0 ? Look.Soft : Look.Text, r > 0 && c > 0), 0, 7, 8, 7), r, c));
-            }
-            g.Children.Add(Look.At(new Border { Background = Look.Panel, CornerRadius = new CornerRadius(24), Margin = new Thickness(6), Child = table }, 2, 0, 4));
-            Turn(Frame("Stats", "Every folder you've opened, counted on this PC only. Undone swipes don't count.", new ScrollViewer { Content = g, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }), null);
-        }
-        static void Number(Grid g, int row, int col, int span, Brush back, string title, string big, string sub, double size)
-        {
-            var c = Look.Col(Look.T(title, 16, Look.Ink, true), Look.T(big, size, Look.Ink, true)); if (sub != "") c.Children.Add(Look.Wrap(Look.T(sub, 14, Look.InkSoft))); c.VerticalAlignment = VerticalAlignment.Center;
-            g.Children.Add(Look.At(new Border { Background = back, CornerRadius = new CornerRadius(24), Padding = new Thickness(22, 10, 18, 10), Margin = new Thickness(6), Child = c }, row, col, span));
+            Report = new Report(Store);
+            Turn(Frame("Stats", "Every folder you've opened, counted on this PC only. Undone swipes don't count.", new ScrollViewer { Content = Report, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }), null);
         }
 
         // ----- settings -----
@@ -425,31 +425,35 @@ namespace Declutr
 
         public void Listen(Act a) { ShowSettings(); listening = a; ShowSettingsBody(); }
         StackPanel settingsBody;
-        public void ShowSettings()
+        public ScrollViewer SettingsView;
+        public void ShowSettings() { ShowSettings(false); }
+        void ShowSettings(bool stay)
         {
+            double at = stay && SettingsView != null ? SettingsView.VerticalOffset : 0;
             settingsBody = new StackPanel();
-            Turn(Frame("Settings", App.Name + " " + App.Version + ". Your photos and videos never leave this PC.", new ScrollViewer { Content = settingsBody, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }), null); ShowSettingsBody();
+            Turn(Frame("Settings", "Your photos and videos never leave this PC.", SettingsView = new ScrollViewer { Content = settingsBody, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }, new Border { Background = Look.Yellow, CornerRadius = new CornerRadius(18), Padding = new Thickness(16, 8, 16, 8), Child = Look.T("Version " + App.Version, 15, Look.Ink, true) }), null); ShowSettingsBody(); SettingsView.ScrollToVerticalOffset(at);
         }
         void ShowSettingsBody()
         {
-            settingsBody.Children.Clear(); var names = new Dictionary<Act, string> { { Act.Bin, "Bin" }, { Act.Keep, "Keep" }, { Act.Later, "Save for later" }, { Act.Undo, "Undo (Ctrl+Z always works too)" }, { Act.Play, "Play or pause a video" }, { Act.Mute, "Sound on or off" }, { Act.Open, "Open in another app" }, { Act.Show, "Show in its folder" } };
+            settingsBody.Children.Clear(); var names = new Dictionary<Act, string> { { Act.Bin, "Bin" }, { Act.Keep, "Keep" }, { Act.Later, "Save for later" }, { Act.Undo, "Undo (Ctrl+Z always works too)" }, { Act.Play, "Play or pause a video" }, { Act.Mute, "Sound on or off" }, { Act.Open, "Open in another app" }, { Act.Show, "Show in its folder" }, { Act.Move, "Move to your folder (with Shift: choose another folder first)" } };
             settingsBody.Children.Add(Look.Gap(Look.T("Keys", 18, Look.Text, true), 4, 0, 0, 8));
             foreach (var n0 in names)
             {
                 var n = n0; bool now = listening == n.Key;
                 Line(n.Value, Look.Btn(Look.T(now ? "Press a key" : KeyName(Settings.Keys[n.Key]), 14, now ? Look.Ink : Look.OnStrong, true), now ? Look.Yellow : Look.Strong, () => { listening = n.Key; ShowSettingsBody(); }, 16, new Thickness(16, 7, 16, 7)));
             }
-            var reset = Look.Quiet("Use the original keys", () => { Settings.Keys = new Dictionary<Act, Key>(Settings.Defaults); Settings.Save(); ShowSettings(); }); reset.HorizontalAlignment = HorizontalAlignment.Left; settingsBody.Children.Add(Look.Gap(reset, 0, 4, 0, 22));
-            settingsBody.Children.Add(Look.Gap(Look.T("Playing and looks", 18, Look.Text, true), 4, 0, 0, 8));
+            var reset = Look.Quiet("Use the original keys", () => { Settings.Keys = new Dictionary<Act, Key>(Settings.Defaults); Settings.Save(); ShowSettingsBody(); }); reset.HorizontalAlignment = HorizontalAlignment.Left; settingsBody.Children.Add(Look.Gap(reset, 0, 4, 0, 22));
+            settingsBody.Children.Add(Look.Gap(Look.T("Where the Move key sends files", 18, Look.Text, true), 4, 0, 0, 8)); Line(Settings.MoveTo == "" ? "Asks the first time" : Settings.MoveTo, Look.Quiet("Choose", () => { if (MoveFolder(true) != null) ShowSettingsBody(); }));
+            settingsBody.Children.Add(Look.Gap(Look.T("Playing and looks", 18, Look.Text, true), 4, 20, 0, 8));
             Line("Videos start by themselves", Switch(Settings.AutoPlay, v => Settings.AutoPlay = v)); Line("Sound in videos", Switch(!Settings.Muted, v => Settings.Muted = !v));
-            Line("Colours", Look.Quiet(Settings.Theme == "dark" ? "Dark" : Settings.Theme == "light" ? "Light" : "Same as Windows", () => { Settings.Theme = Settings.Theme == "system" ? "light" : Settings.Theme == "light" ? "dark" : "system"; Settings.Save(); Paint(); ShowSettings(); }));
+            Line("Colours", Look.Quiet(Settings.Theme == "dark" ? "Dark" : Settings.Theme == "light" ? "Light" : "Same as Windows", () => { Settings.Theme = Settings.Theme == "system" ? "light" : Settings.Theme == "light" ? "dark" : "system"; Settings.Save(); Paint(); ShowSettings(true); }));
             settingsBody.Children.Add(Look.Gap(Look.T("Updates", 18, Look.Text, true), 4, 20, 0, 8));
             Line("Update by itself (asks GitHub when the app opens)", Switch(Settings.Updates, v => Settings.Updates = v)); Line("Version " + App.Version, Look.Quiet("Check now", CheckNow));
             settingsBody.Children.Add(Look.Gap(Look.T("Folders to leave out", 18, Look.Text, true), 4, 20, 0, 8));
             foreach (string s0 in Settings.Skip) { string s = s0; Line(s, Look.Quiet("Remove", () => { Settings.Skip.Remove(s); Settings.Save(); Again(); })); }
             var add = Look.Quiet("Add a folder", () => { string f = FolderPicker.Ask(this, Scan.Root); if (f != null && !Settings.Skip.Contains(f)) { Settings.Skip.Add(f); Settings.Save(); Again(); } }); add.HorizontalAlignment = HorizontalAlignment.Left; settingsBody.Children.Add(add);
         }
-        void Again() { if (Scan.Root != "") Open(Scan.Root); ShowSettings(); }
+        void Again() { if (Scan.Root != "") Open(Scan.Root); ShowSettings(true); }
         void Line(string s, FrameworkElement what) { var d = new DockPanel(); DockPanel.SetDock(what, Dock.Right); d.Children.Add(what); var t = Look.T(s, 15, Look.Text); t.VerticalAlignment = VerticalAlignment.Center; t.ToolTip = s; d.Children.Add(t); settingsBody.Children.Add(new Border { Background = Look.Panel, CornerRadius = new CornerRadius(18), Padding = new Thickness(18, 7, 8, 7), Margin = new Thickness(0, 0, 8, 6), Child = d }); }
         Button Switch(bool on, Action<bool> set) { return Look.Btn(Look.T(on ? "On" : "Off", 14, on ? Look.Ink : Look.Text, true), on ? Look.Green : Look.Back, () => { set(!on); Settings.Save(); ShowSettingsBody(); }); }
 

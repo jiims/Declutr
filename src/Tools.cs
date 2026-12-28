@@ -1,0 +1,140 @@
+// Two of the pages: similar photos and shrinking videos. And the Move key's side of the window.
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Threading;
+
+namespace Declutr
+{
+    partial class MainWindow
+    {
+        // ----- work that must not be cut off -----
+        int busy; bool leaving; public Mover Mover; public Shrinker Shrinker; Similar similar;
+        void Work(int n) { busy += n; if (busy == 0 && leaving) Close(); }
+        protected override void OnClosing(CancelEventArgs e)
+        {
+            base.OnClosing(e); if (busy == 0) return;
+            // Let the file in hand finish, stop the rest, and close after that.
+            e.Cancel = true; if (!leaving) { leaving = true; Toast("Finishing the file in hand, then " + App.Name + " closes."); } if (Shrinker != null) Shrinker.Stop = true;
+        }
+
+        // ----- the Move key -----
+        /// <summary>Where the Move key sends files. Asks the first time, or when a new place is wanted.</summary>
+        public string MoveFolder(bool ask)
+        {
+            if (!ask && Directory.Exists(Settings.MoveTo)) return Settings.MoveTo;
+            string f = FolderPicker.Ask(this, Directory.Exists(Settings.MoveTo) ? Settings.MoveTo : Settings.Folder, "Choose where the Move key sends files"); if (f == null) return null;
+            Settings.MoveTo = f; Settings.Save(); return f;
+        }
+
+        // ----- similar photos -----
+        void ShowSimilar()
+        {
+            if (similar == null)
+            {
+                if (!Scan.Done) { Turn(Frame("Similar photos", "Still looking through the folder. Come back when that has finished.", new Grid()), () => { if (Scan.Done) ShowSimilar(); }); return; }
+                similar = new Similar(); similar.Start(snap, Store);
+            }
+            var mine = similar; var list = Rows(); var status = Look.Wrap(Look.T("", 14, Look.Soft)); bool filled = false;
+            Action draw = null; draw = () =>
+            {
+                if (!mine.Done) { status.Text = "Looking at your photos, " + mine.Progress.ToString("0%") + ". The first time takes a while. After that only new photos are looked at."; return; }
+                var ex = mine.Groups.SelectMany(Copies.Extras).ToList();
+                status.Text = mine.Groups.Count == 0 ? "No similar photos to sort out." : Say.Count(mine.Groups.Count, "group", "groups") + ". Keeping one photo of each would clear " + Say.Bytes(ex.Sum(i => i.Size)) + ". Click a photo to see it large.";
+                if (filled) return; filled = true; list.ItemsSource = mine.Groups.Select(g => new RowOf { Make = () => SimilarRow(g, draw) }).ToList();
+            };
+            var body = new DockPanel(); DockPanel.SetDock(status, Dock.Top); status.Margin = new Thickness(4, 0, 0, 12); body.Children.Add(status); body.Children.Add(list);
+            Turn(Frame("Similar photos", "Shots that look nearly the same. The one marked Best has the most detail, but look for yourself. Screenshots are left out.", body), draw); draw();
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }; t.Tick += (s, e) => { if (filled || mine != similar || body.Parent == null || !body.IsLoaded) { t.Stop(); return; } draw(); }; t.Start();
+        }
+
+        UIElement SimilarRow(List<Item> g, Action changed)
+        {
+            var all = new StackPanel { Margin = new Thickness(8, 4, 8, 0) }; Action fill = null; fill = () =>
+            {
+                all.Children.Clear(); var ex = Copies.Extras(g); var best = g.FirstOrDefault(i => i.Status != Status.Bin && i.Status != Status.Gone);
+                var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+                var b = Look.Btn(Look.T(ex.Count == 0 ? "Sorted" : "Keep the best, bin the rest", 14, Look.Ink, true), ex.Count == 0 ? Look.Green : Look.Pink, () => { if (best.Status == Status.None) Store.Set(best, Status.Keep); foreach (var i in ex) Store.Set(i, Status.Bin); fill(); changed(); }); b.IsEnabled = ex.Count > 0;
+                DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); var h = Look.T(Say.Count(g.Count, "photo", "photos") + ", " + Say.Bytes(g.Sum(i => i.Size)), 16, Look.Text, true); h.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(h); all.Children.Add(head);
+                var row = new WrapPanel(); all.Children.Add(row);
+                foreach (var i0 in g)
+                {
+                    var i = i0; bool gone = i.Status == Status.Gone, binned = i.Status == Status.Bin;
+                    var pic = Pic(i, 172, 172, 14, 512); pic.Opacity = binned || gone ? 0.35 : 1;
+                    if (i == g[0]) pic.Child = new Border { Background = Look.Yellow, CornerRadius = new CornerRadius(10), Padding = new Thickness(9, 2, 9, 3), Margin = new Thickness(8), HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, Child = Look.T("Best", 13, Look.Ink, true) };
+                    var open = Look.Btn(pic, Brushes.Transparent, () => ShowLarge(g, i, () => { fill(); changed(); }), 16, new Thickness(0), true, i.Path);
+                    var pill = Look.Btn(Look.T(gone ? "Gone" : binned ? "In the Bin" : "Stays", 13, Look.Ink, true), binned || gone ? Look.Pink : Look.Green, () => { Store.Set(i, binned ? Status.None : Status.Bin); fill(); changed(); }, 14, new Thickness(12, 3, 12, 3)); pill.IsEnabled = !gone; pill.Width = 110;
+                    var size = Look.T(Say.Bytes(i.Size), 13, Look.Soft); size.VerticalAlignment = VerticalAlignment.Center;
+                    row.Children.Add(Look.Gap(Look.Col(open, Look.Gap(Look.Row(pill, Look.Gap(size, 8)), 0, 6)), 0, 0, 12, 12));
+                }
+            };
+            fill(); return new Border { Background = Look.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(10), Margin = new Thickness(0, 0, 8, 10), Child = all };
+        }
+
+        public Action<Key> LargeKey;
+        /// <summary>One photo over the whole window. The arrows go through its group.</summary>
+        void ShowLarge(List<Item> g, Item at, Action then)
+        {
+            int n = g.IndexOf(at); Action show = null; Action done = () => { LargeKey = null; CloseAsk(); then(); };
+            show = () =>
+            {
+                var i = g[n]; bool binned = i.Status == Status.Bin; over.Children.Clear(); over.Tag = "large"; page.IsEnabled = false;
+                var box = new Grid { Background = Look.Back }; box.RowDefinitions.Add(new RowDefinition()); box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var img = new Image { Stretch = Stretch.Uniform, StretchDirection = StretchDirection.DownOnly, Margin = new Thickness(24, 20, 24, 8) }; bool on = true; img.Unloaded += (s, e) => on = false; RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality); Pics.Get(i, Pictures.Card, p => img.Source = p, () => on); box.Children.Add(img);
+                var words = Look.T((n + 1) + " of " + g.Count + (n == 0 ? ", the best one" : "") + "   ·   " + i.Name + "   ·   " + Say.Bytes(i.Size), 14, Look.Soft); words.HorizontalAlignment = HorizontalAlignment.Center;
+                var flip = Look.Btn(Look.T(binned ? "In the Bin. Take back" : "Put in the Bin", 14, Look.Ink, true), binned ? Look.Green : Look.Pink, () => { if (i.Status != Status.Gone) Store.Set(i, binned ? Status.None : Status.Bin); show(); }, 20, null, false);
+                var row = Look.Row(Look.Btn(Look.T("← Previous", 14, Look.Text, true), Look.Panel, () => LargeKey(Key.Left), 20, null, false), Look.Gap(flip, 10, 0, 10), Look.Btn(Look.T("Next →", 14, Look.Text, true), Look.Panel, () => LargeKey(Key.Right), 20, null, false), Look.Gap(Look.Btn(Look.T("Close (Esc)", 14, Look.Text, true), Look.Panel, done, 20, null, false), 10)); row.HorizontalAlignment = HorizontalAlignment.Center;
+                box.Children.Add(Look.At(Look.Gap(Look.Col(words, Look.Gap(row, 0, 10)), 0, 0, 0, 20), 1)); over.Children.Add(box);
+            };
+            LargeKey = k => { if (k == Key.Escape || k == Key.Enter || k == Key.Space) done(); else if (k == Key.Left) { n = (n + g.Count - 1) % g.Count; show(); } else if (k == Key.Right) { n = (n + 1) % g.Count; show(); } }; show();
+        }
+
+        // ----- shrinking videos -----
+        void ShowShrink()
+        {
+            if (Shrinker == null)
+            {
+                if (!Scan.Done) { Turn(Frame("Shrink videos", "Still looking through the folder. Come back when that has finished.", new Grid()), () => { if (Scan.Done) ShowShrink(); }); return; }
+                Shrinker = new Shrinker(Store, Dispatcher) { Full = Settings.FullSize }; Shrinker.Busy = Work; Shrinker.Made = (c, i) => { Scan.Add(i); snap = Scan.Snapshot(); }; Shrinker.Look(snap);
+            }
+            var mine = Shrinker; var list = Rows(); var status = Look.Wrap(Look.T("", 14, Look.Soft)); Button all = null, size = null; List<Clip> shown = null; string sig = null; var live = new Dictionary<Clip, Action>();
+            Func<List<Clip>> clips = () => { lock (mine.Clips) return mine.Clips.Where(c => c.Step != Step.Idle || c.Item.Status != Status.Gone && c.Item.Status != Status.Bin && c.Worth(mine.Full)).OrderByDescending(c => c.Item.Size).ToList(); };
+            Action draw = () =>
+            {
+                var now = clips(); var idle = now.Where(c => c.Step == Step.Idle).ToList(); long save = idle.Sum(c => c.Item.Size - c.After(mine.Full)), got = now.Where(c => c.Step == Step.Done).Sum(c => c.Item.Size - c.Now); int left = now.Count(c => c.Step == Step.Waiting || c.Step == Step.Working);
+                status.Text = (mine.Looked ? "" : "Checking your videos, " + mine.Seen + " of " + mine.All + ". ") + (left > 0 ? Say.Count(left, "video", "videos") + " to go. You can carry on swiping. " : "") + (got > 0 ? "Saved " + Say.Bytes(got) + " so far. The space is free once you empty the Windows Recycle Bin. " : "")
+                    + (idle.Count > 0 ? "Shrinking " + (idle.Count == 1 ? "this one" : "these " + idle.Count) + " would save about " + Say.Bytes(save) + "." : mine.Looked && left == 0 && got == 0 ? "No videos here that would get much smaller. Only MP4 and MOV files are looked at, and HDR and 360 degree videos are left alone." : "");
+                all.IsEnabled = idle.Count > 0; size.IsEnabled = left == 0;
+                string s = string.Join("|", now.Select(c => c.Item.Path)); if (s != sig) { sig = s; shown = now; live.Clear(); list.ItemsSource = now.Select(c => new RowOf { Make = () => ShrinkRow(c, live) }).ToList(); }
+                foreach (var a in live.Values.ToList()) a();
+            };
+            size = Look.Quiet(mine.Full ? "Picture: as big as now" : "Picture: 1080p at most", () => { mine.Full = Settings.FullSize = !mine.Full; Settings.Save(); ShowShrink(); }); size.ToolTip = "1080p saves the most. As big as now keeps 4K videos in 4K.";
+            all = Look.Bold("Shrink all", () => { var some = clips().Where(c => c.Step == Step.Idle).ToList(); Confirm("Shrink " + Say.Count(some.Count, "video", "videos") + "?", "This can take a while. Each original goes to the Windows Recycle Bin once its smaller version is ready and checked, so you can still get it back.", "Shrink them", () => { foreach (var c in some) mine.Add(c); draw(); }); });
+            var body = new DockPanel(); DockPanel.SetDock(status, Dock.Top); status.Margin = new Thickness(4, 0, 0, 12); body.Children.Add(status); body.Children.Add(list);
+            Turn(Frame("Shrink videos", "Makes a smaller copy, then puts the original in the Windows Recycle Bin. The filming date stays. The place it was filmed isn't copied.", body, size, all), null); draw();
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) }; t.Tick += (s, e) => { if (mine != Shrinker || !body.IsLoaded) { t.Stop(); return; } draw(); }; body.Loaded += (s, e) => t.Start();
+        }
+
+        UIElement ShrinkRow(Clip c, Dictionary<Clip, Action> live)
+        {
+            var i = c.Item; var line = Look.Wrap(Look.T("", 14, Look.Soft)); var word = Look.T("", 14, Look.Ink, true); Button go = null;
+            go = Look.Btn(word, Look.Yellow, () => { if (c.Step == Step.Waiting || c.Step == Step.Working) c.Cancel = true; else Shrinker.Add(c); live[c](); });
+            var part = new Border { Background = Look.MarkOne, CornerRadius = new CornerRadius(3), HorizontalAlignment = HorizontalAlignment.Left }; var track = new Border { Background = Look.Hair, CornerRadius = new CornerRadius(3), Height = 6, Margin = new Thickness(0, 6, 0, 0), Child = part };
+            Action show = () =>
+            {
+                int w, h; uint r; c.Target(Shrinker.Full, out w, out h, out r); bool runs = c.Step == Step.Working, waits = c.Step == Step.Waiting;
+                line.Text = c.Step == Step.Done ? "Now " + Say.Bytes(c.Now) + ", saved " + Say.Bytes(i.Size - c.Now) : c.Step == Step.Failed ? c.Note + "." : runs ? (c.Cancel ? "Stopping" : c.Part >= 0.999 ? "Checking the new one" : "Shrinking, " + c.Part.ToString("0%")) : waits ? (c.Cancel ? "Stopping" : "Waiting for its turn")
+                    : Say.Bytes(i.Size) + " now, about " + Say.Bytes(c.After(Shrinker.Full)) + " after   ·   " + Say.Time(TimeSpan.FromSeconds(c.Seconds)) + "   ·   " + (c.Turned ? c.H + " x " + c.W : c.W + " x " + c.H) + (w == c.W ? "" : " to " + (c.Turned ? h + " x " + w : w + " x " + h));
+                word.Text = c.Step == Step.Done ? "Done" : c.Step == Step.Failed ? "Try again" : runs || waits ? "Stop" : "Shrink"; go.Background = c.Step == Step.Done ? Look.Green : runs || waits ? Look.Lilac : Look.Yellow; go.IsEnabled = c.Step != Step.Done && !c.Cancel || c.Step == Step.Idle;
+                track.Visibility = runs ? Visibility.Visible : Visibility.Collapsed; part.Width = Math.Max(0, track.ActualWidth * c.Part);
+            };
+            live[c] = show; show(); return Strip(Pic(i, 72, 72, 12), Look.Col(Look.T(i.Name, 16, Look.Text, true), line, track), go);
+        }
+    }
+}

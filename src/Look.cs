@@ -10,10 +10,10 @@ namespace Declutr
 {
     static class Look
     {
-        public static Brush Back, Panel, Text, Soft, Strong, OnStrong;
+        public static Brush Back, Panel, Text, Soft, Strong, OnStrong, Bar, Hair, MarkBin, MarkMove, MarkLater, MarkKeep, MarkOne;      // Mark: chart colours, checked for colour-blind readers in both looks
         // Tiles stay pastel in the dark too, always with dark text on them.
         public static readonly Brush Ink = B("#17181C"), InkSoft = B("#4A4C55"), White = B("#FFFFFF");
-        public static readonly Brush Yellow = B("#FFE08A"), Blue = B("#BFE0F7"), Lilac = B("#D9CCF8"), Pink = B("#F9C0CD"), Green = B("#B9E8CA");
+        public static readonly Brush Yellow = B("#FFE08A"), Blue = B("#BFE0F7"), CloseRed = B("#C42B1C"), Lilac = B("#D9CCF8"), Pink = B("#F9C0CD"), Green = B("#B9E8CA");
         static Brush B(string c) { var b = (SolidColorBrush)new BrushConverter().ConvertFrom(c); b.Freeze(); return b; }
 
         public static bool Dark { get; private set; }
@@ -22,6 +22,7 @@ namespace Declutr
             Dark = theme == "dark" || (theme != "light" && SystemDark());
             Back = B(Dark ? "#1B1C20" : "#FFFFFF"); Panel = B(Dark ? "#2C2D33" : "#F0F0F3"); Text = B(Dark ? "#F5F5F7" : "#17181C");
             Soft = B(Dark ? "#A9ABB5" : "#5C5E68"); Strong = B(Dark ? "#F5F5F7" : "#17181C"); OnStrong = B(Dark ? "#17181C" : "#FFFFFF");
+            Bar = B(Dark ? "#3A3B42" : "#FFFFFF"); Hair = B(Dark ? "#43454D" : "#DCDDE3"); MarkBin = B(Dark ? "#E8678A" : "#D6456B"); MarkMove = B(Dark ? "#C98A2B" : "#B8740F"); MarkLater = B(Dark ? "#9A7FE8" : "#7A5BD0"); MarkKeep = B(Dark ? "#3DA876" : "#1F8F5F"); MarkOne = B(Dark ? "#4F97E3" : "#2F7FD1");
         }
         static bool SystemDark()
         {
@@ -70,12 +71,12 @@ namespace Declutr
         /// <summary>A round button with one drawn icon.</summary>
         public static Button Round(string icon, string says, Action click, bool focus = true)
         {
-            return Btn(Icon(icon, 18, Text), Panel, click, 24, new Thickness(12), focus, says);
+            var b = Btn(Icon(icon, 18, Text), Panel, click, 24, new Thickness(0), focus, says); b.Width = b.Height = 47; return b;
         }
 
         public const string IBack = "M14,4 L6,12 L14,20", IGear = "M4,7 H13 M19,7 H20 M4,17 H5 M11,17 H20 M16,4 A3,3 0 1 1 15.99,4 M8,14 A3,3 0 1 1 7.99,14",
             IBin = "M4,7 H20 M9,7 V4 H15 V7 M6,7 L7,20 H17 L18,7 M10,11 V16 M14,11 V16", ICheck = "M5,13 L10,18 L20,6", ISave = "M7,4 H17 V20 L12,16 L7,20 Z",
-            IUndo = "M8,5 L4,9 L8,13 M4,9 H14 A5,5 0 0 1 14,19 H9", IFolder = "M3,6 H9 L11,8 H21 V19 H3 Z", IPlay = "M8,5 L19,12 L8,19 Z";
+            IUndo = "M8,5 L4,9 L8,13 M4,9 H14 A5,5 0 0 1 14,19 H9", IFolder = "M3,6 H9 L11,8 H21 V19 H3 Z", IMove = "M3,6 H9 L11,8 H21 V19 H3 Z M9,13.5 H15 M12.5,11 L15,13.5 L12.5,16", IPlay = "M8,5 L19,12 L8,19 Z";
         public static System.Windows.Shapes.Path Icon(string data, double size, Brush color)
         {
             return new System.Windows.Shapes.Path { Data = Geometry.Parse(data), Stroke = color, StrokeThickness = size / 9, Width = size, Height = size, Stretch = Stretch.Uniform,

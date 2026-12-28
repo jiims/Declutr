@@ -42,7 +42,7 @@ namespace Declutr
             string root = Path.GetFullPath(a[0]), data = Path.GetFullPath(a[1]); shots = Path.GetFullPath(a[2]); Directory.CreateDirectory(shots);
             if (a.Length > 3 && a[3] == "screens") return Screens(root, data, false);
             if (a.Length > 3 && a[3] == "videos") return Screens(root, data, true);
-            if (a.Length > 3 && a[3] == "speed") return Speed(root, data);
+            if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
             var near = new DateTime(2025, 12, 25);
             Is(Media.DateOf("IMG_20230412_1.jpg", near) == new DateTime(2023, 4, 12), "date from a phone name");
             Is(Media.DateOf("image_01_24122025.jpg", near) == new DateTime(2025, 12, 24), "date written day first");
@@ -52,7 +52,7 @@ namespace Declutr
 
             var st = new Store(Path.Combine(data, "core")); var all = ScanAll(root, st, "Left out");
             Console.WriteLine("      found " + all.Count + ": " + string.Join(", ", all.Select(i => i.Name)));
-            Is(all.Count == 18, "finds every dummy photo and video, and only those");
+            Is(all.Count == 23, "finds every dummy photo and video, and only those");
             Is(!all.Any(i => i.Path.Contains("link to trips") || i.Path.Contains("Swiped to delete") || i.Path.Contains("Left out") || i.Name == "hidden.jpg"), "links, hidden files, the delete folder and left-out folders are skipped");
             Is(Named(all, "Screenshot 2024-05-06.png").Screenshot && all.Count(i => i.Video) == 5, "knows screenshots and videos");
             Is(all.Any(i => i.Name == "deep picture.gif"), "reads very long paths");
@@ -76,12 +76,99 @@ namespace Declutr
             Is(ever.Binned == 4 && ever.Kept == 1 && ever.Later == 0 && ever.Swipes == 5, "stats leave out undone swipes and count a changed one once");
             Is(ever.Cleared == 2 && ever.ClearedBytes == 1060 && week.Cleared == 1 && week.ClearedBytes == 60, "space cleared adds up, by period, without files only moved to a folder");
             Is(wn == 1 && wb == 30 && ss.Streak() == 2, "what still waits in the Bin, and the days in a row"); ss.Dispose();
-            Updates(Path.Combine(data, "update"));
+            Updates(Path.Combine(data, "update")); Moves(all, Path.Combine(data, "moves")); Alike(all, Path.Combine(data, "alike")); Report(Path.Combine(data, "report"));
             var set = new Settings(Path.Combine(data, "core")); set.SetKey(Act.Keep, Key.Left);
             Is(set.Keys[Act.Keep] == Key.Left && set.Keys[Act.Bin] == Key.Right && set.Mirrored, "taking another action's key swaps them, and dragging turns round");
             Is(!set.SetKey(Act.Bin, Key.Escape), "Escape can't be taken"); set.SetKey(Act.Keep, Key.K); set.Save();
             Is(new Settings(Path.Combine(data, "core")).Keys[Act.Keep] == Key.K, "keys are saved");
+            string od = Path.Combine(data, "old settings"); Directory.CreateDirectory(od); File.WriteAllLines(Path.Combine(od, "settings.txt"), new[] { "key.Keep=F", "key.Bin=D", "theme=dark" }); var os = new Settings(od);
+            Is(os.Keys[Act.Keep] == Key.F && os.Keys[Act.Bin] == Key.D && os.Keys[Act.Move] == Key.G, "someone's own keys from 0.2 survive the new Move key");
 
+            Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
+        }
+
+        static void Drain(Mover m, ref int left) { for (int n = 0; n < 200 && left > 0; n++) Pump(20); }
+        static void Moves(List<Item> all, string dir)
+        {
+            string to = Path.Combine(dir, "Sorted here"); Directory.CreateDirectory(to); var st = new Store(Path.Combine(dir, "data")); var i = Named(all, "Screenshot 2024-05-06.png"); File.WriteAllText(Path.Combine(to, i.Name), "someone else's file");
+            int left = 0; var m = new Mover(Dispatcher.CurrentDispatcher, st) { Busy = n => left += n }; string why = null; st.Set(i, Status.Later);
+            var t = m.Send(i, to, f => why = f.ToString()); Drain(m, ref left); string there = Path.Combine(to, "Screenshot 2024-05-06 (2).png");
+            Is(why == null && !File.Exists(i.Path) && t.To == there && new FileInfo(there).Length == i.Size && File.ReadAllText(Path.Combine(to, i.Name)) == "someone else's file", "the Move key moves a file and overwrites nothing");
+            var ever = st.Since(DateTime.MinValue); Is(ever.Filed == 1 && ever.Later == 0 && ever.Swipes == 1 && ScanAll(to, st).First(x => x.Path == there).Status == Status.Keep, "a moved file counts once, and counts as sorted in its new folder");
+            bool? back = null; m.Back(t, ok => back = ok); Drain(m, ref left); Is(back == true && File.Exists(i.Path) && !File.Exists(there) && i.Status == Status.Later && st.Since(DateTime.MinValue).Filed == 0 && st.Of(i) == Status.Later, "undo brings it back to its folder with its old choice");
+            using (new FileStream(i.Path, FileMode.Open, FileAccess.Read, FileShare.None)) { t = m.Send(i, to, f => why = f.ToString()); Drain(m, ref left); } Is(why == "Failed" && t.Failed && File.Exists(i.Path) && i.Status == Status.Later, "a file open elsewhere stays, and says so");
+            t = m.Send(i, to, f => { }); Drain(m, ref left); File.WriteAllText(i.Path, "new file with the old name"); m.Back(t, ok => back = ok); Drain(m, ref left); Is(back == false && File.Exists(t.To) && File.ReadAllText(i.Path).StartsWith("new file"), "undo never overwrites a newer file");
+            File.Delete(i.Path); m.Back(t, ok => back = ok); Drain(m, ref left); Is(back == true && left == 0, "and works once the way is free"); st.Set(i, Status.None); st.Dispose();
+        }
+
+        static void Alike(List<Item> all, string dir)
+        {
+            var st = new Store(dir); var s = new Similar(); s.Run(all, st); foreach (var g in s.Groups) Console.WriteLine("      similar: " + string.Join(", ", g.Select(i => i.Name + " " + (Looks.Read(st.Look(i)) ?? new Looks()).Sharp)));
+            var b = s.Groups.FirstOrDefault(g => g.Any(i => i.Name == "burst 1.jpg")); Is(b != null && b.Count == 4 && b.All(i => i.Name.StartsWith("burst")), "finds four shots of one scene, and not another scene");
+            Is(b != null && (b[0].Name == "burst 2.jpg" || b[0].Name == "burst 3.jpg") && b[3].Name == "burst 4.jpg" && b[2].Name == "burst 1.jpg", "the sharp, large one is best, before the blurred and the small one");
+            Is(s.Groups.Count == 3, "and only the exact copies besides"); st.Dispose(); st = new Store(dir); Is(all.Where(i => !i.Video && !i.Screenshot).All(i => st.Look(i) != null), "photos are looked at only once"); st.Dispose();
+            var r = new Random(1); var many = new List<Item>(); var looks = new Looks[40000]; var eight = new byte[8]; for (int n = 0; n < looks.Length; n++) { many.Add(new Item { Path = n + ".jpg", Written = DateTime.UtcNow.AddSeconds(n) }); r.NextBytes(eight); ulong x = BitConverter.ToUInt64(eight, 0); r.NextBytes(eight); looks[n] = new Looks { Across = x, Down = BitConverter.ToUInt64(eight, 0), W = 4, H = 3, Contrast = 50, Tint = new byte[12] }; }
+            var t = System.Diagnostics.Stopwatch.StartNew(); int found = Similar.Group(many, looks, () => false).Count; Console.WriteLine("      compared 40,000 photos in " + t.ElapsedMilliseconds + " ms"); Is(found == 0 && t.ElapsedMilliseconds < 20000, "40,000 different photos stay apart, in good time");
+        }
+
+        static void Report(string dir)
+        {
+            Directory.CreateDirectory(dir); var today = new DateTime(2025, 3, 10); Func<int, int, string, long, string, string> at = (ago, hour, what, size, name) => today.AddDays(-ago).AddHours(hour).Ticks + "\t" + what + "\t" + size + "\t5000\t" + name;
+            File.WriteAllLines(Path.Combine(dir, "choices.log"), new[] { at(400, 9, "Keep", 10, @"C:\a\old.jpg"), at(40, 9, "Bin", 1000, @"C:\a\x.mp4"), at(40, 9, "Gone", 1000, @"C:\a\x.mp4"), at(2, 21, "Bin", 200, @"C:\b\y.jpg"), at(2, 21, "Filed", 60, @"C:\s\z.jpg"), at(1, 21, "Later", 30, @"C:\b\screenshot 1.png"), at(1, 22, "Shrunk", 700, @"C:\b\film.mp4"), at(1, 22, "Bin", 5, @"C:\b\q.jpg"), at(1, 23, "None", 5, @"C:\b\q.jpg") });
+            var st = new Store(dir); var e = st.Events(); var w = new Sums(e, Period.Week, today); var y = new Sums(e, Period.Year, today); var a = new Sums(e, Period.All, today);
+            Is(w.Slots.Count == 7 && w.All.Swipes == 3 && w.All.Filed == 1 && w.All.ClearedBytes == 700 && w.All.Shrunk == 1 && w.All.Cleared == 0, "the report for 7 days");
+            Is(y.Slots.Count == 12 && y.All.Swipes == 4 && y.All.ClearedBytes == 1700 && a.All.Swipes == 5, "the report for 12 months and for all time");
+            foreach (var s in new[] { w, y, a }) Is(s.Slots.Sum(x => x.T.Swipes) == s.All.Swipes && s.Slots.Sum(x => x.T.ClearedBytes) == s.All.ClearedBytes && s.Hours.Sum(x => x.T.Swipes) == s.All.Swipes && s.Kinds.Sum(x => x.Swipes) == s.All.Swipes, "every chart adds up to the same total");
+            Is(w.Hours[21].T.Swipes == 3 && w.LongestRun == 2 && w.BestCount == 2 && a.ActiveDays == 4 && a.Folders[0].Key == @"C:\a" && a.Biggest.Count == 1, "time of day, days in a row, busiest day, folders and files"); var csv = Sums.Csv(e); Is(csv.Split('\n').Length == 6 && !csv.Contains("jpg") && csv.Contains("2025-03-09,1,0,0,0,1,0,700,0,1"), "the spreadsheet file has a line a day and no file names"); st.Dispose();
+        }
+
+        /// <summary>A made-up year of swiping, to look at the charts.</summary>
+        static int StatsPage(string data)
+        {
+            string dir = Path.Combine(data, "year"); Directory.CreateDirectory(dir); var r = new Random(4); var lines = new List<string>(); string[] kinds = { @"C:\Pics\Trips\p{0}.jpg", @"C:\Pics\Phone\Screenshot {0}.png", @"D:\Films\clip {0}.mp4" };
+            for (int d = 330; d >= 0; d--) if (d < 3 || r.Next(3) > 0) for (int n = r.Next(5, 60), k = 0; k < n; k++)
+            {
+                int kind = r.Next(10) < 6 ? 0 : r.Next(2) + 1, x = r.Next(100); long size = kind == 2 ? r.Next(20, 900) * 1000000L : r.Next(1, 9) * 900000L; string path = string.Format(kinds[kind], d + "-" + k), what = x < 45 ? "Bin" : x < 82 ? "Keep" : x < 91 ? "Later" : "Filed"; var t = DateTime.Today.AddDays(-d).AddHours(r.Next(100) < 70 ? r.Next(18, 24) : r.Next(8, 18)); if (d == 0) t = DateTime.Today;
+                lines.Add(t.Ticks + "\t" + what + "\t" + size + "\t5000\t" + path); if (what == "Bin" && d > 0) lines.Add(t.Ticks + "\tGone\t" + size + "\t5000\t" + path);
+            }
+            File.WriteAllLines(Path.Combine(dir, "choices.log"), lines); new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var w = new MainWindow(dir, null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Show();
+            foreach (string theme in new[] { "light", "dark" })
+            {
+                w.Settings.Theme = theme; w.Paint(); typeof(MainWindow).GetMethod("ShowStats", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, null); Pump(300); if (theme == "dark") { w.Report.Show(Period.Month); Pump(200); }
+                var v = (System.Windows.Controls.ScrollViewer)w.Report.Parent; for (int n = 0; n < 4; n++) { v.ScrollToVerticalOffset(n * 640); Pump(200); Shot(w, "30-stats-" + theme + "-" + n); }
+            }
+            var clock = System.Diagnostics.Stopwatch.StartNew(); w.Report.Show(Period.All); Pump(1); Is(clock.ElapsedMilliseconds < 1000, "the report opens quickly with " + lines.Count + " choices, " + clock.ElapsedMilliseconds + " ms"); w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
+        }
+        /// <summary>Shows on the real screen for a moment, so it isn't part of test.bat.</summary>
+        static int Maximise(string data)
+        {
+            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var w = new MainWindow(Path.Combine(data, "max"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Show(); Pump(100); w.WindowState = WindowState.Maximized; Pump(250);
+            var c = (FrameworkElement)w.Content; Point a = c.PointToScreen(new Point(0, 0)), b = c.PointToScreen(new Point(c.ActualWidth, c.ActualHeight)); var m = PresentationSource.FromVisual(w).CompositionTarget.TransformToDevice; w.WindowState = WindowState.Normal; w.Close();
+            Console.WriteLine("maximised content " + a + " to " + b + ", work area " + SystemParameters.WorkArea + ", scale " + m.M11); return 0;
+        }
+
+        static int Shrink(string root, string data)
+        {
+            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; Shrinker.LeastSaving = 1 << 20;
+            var w = new MainWindow(Path.Combine(data, "shrink"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Theme = "dark"; w.Paint(); w.Show(); w.Open(root); while (!w.Scan.Done) Pump(50); Pump(900);
+            var silent = Named(w.Items(), "silent.mp4"); w.Store.Set(silent, Status.Keep); Press(w, "Shrink videos"); while (!w.Shrinker.Looked) Pump(50); Pump(500); Shot(w, "20-shrink"); List<Clip> c; lock (w.Shrinker.Clips) c = w.Shrinker.Clips.ToList(); foreach (var x in c) Console.WriteLine("      " + x.Item.Name + " " + x.W + "x" + x.H + " " + x.Fps + " fps " + x.Seconds + " s, " + Say.Bytes(x.Item.Size) + " to about " + Say.Bytes(x.After(false)) + " worth " + x.Worth(false));
+            Is(string.Join(",", c.Where(x => x.Worth(false)).Select(x => x.Item.Name).OrderBy(x => x)) == "filmed 4k.mp4,silent.mp4,turned.mov" && !c.Any(x => x.Item.Name == "hdr.mp4" || x.Item.Name == "two sounds.mp4"), "offers the big ones, not HDR, two sound tracks or one that is small already");
+            // a stop, a file in use, and then all three
+            var big = c.First(x => x.Item.Name == "filmed 4k.mp4"); var turned = c.First(x => x.Item.Name == "turned.mov"); var quiet = c.First(x => x.Item == silent); w.Shrinker.Add(big); while (big.Step != Step.Working) Pump(10); Pump(150); big.Cancel = true; while (w.Shrinker.Going) Pump(20); Pump(200);
+            Is(big.Step == Step.Idle && File.Exists(big.Item.Path) && Directory.GetFiles(root).Length == 6, "stopping leaves the original and nothing else");
+            using (new FileStream(big.Item.Path, FileMode.Open, FileAccess.Read, FileShare.Read)) { w.Shrinker.Add(big); while (w.Shrinker.Going) Pump(20); Pump(200); } Is(big.Step == Step.Failed && File.Exists(big.Item.Path) && Directory.GetFiles(root).Length == 6, "an original that is in use stays, without a second copy: " + big.Note); Shot(w, "21-shrink-failed");
+            long sizes = big.Item.Size + turned.Item.Size + silent.Size; Press(w, "Try again"); Pump(100); Press(w, "Shrink all"); Pump(200); w.Yes(); Pump(900); Shot(w, "22-shrinking"); w.Home(); Pump(300); Shot(w, "23-home-shrinking"); while (w.Shrinker.Going) Pump(50); Pump(300); Press(w, "Shrink videos"); Pump(700); Shot(w, "24-shrunk");
+            foreach (var x in new[] { big, turned, quiet })
+            {
+                string to = Path.Combine(root, Path.GetFileNameWithoutExtension(x.Item.Path) + " (small).mp4"); Console.WriteLine("      " + x.Item.Name + ": " + x.Step + " " + x.Note + " " + Say.Bytes(x.Item.Size) + " to " + Say.Bytes(x.Now));
+                bool ok = x.Step == Step.Done && !File.Exists(x.Item.Path) && File.Exists(to); Is(ok, "shrinks " + x.Item.Name + ", and the original has left its folder"); if (!ok) continue;
+                var made = w.Items().First(i => i.Path == to); var p = Shrinker.Probe(made); int ow, oh; uint rate; x.Target(false, out ow, out oh, out rate);
+                bool same = p.W == (x.Turned ? oh : ow) && p.H == (x.Turned ? ow : oh) && Math.Abs(p.Seconds - x.Seconds) < 0.5 && Math.Abs(p.Fps - x.Fps) < 0.1 && p.Sound == x.Sound && p.Created == x.Created && Store.Same(made.Written, x.Item.Written); Is(same, "same length, speed, sound and dates, " + p.W + "x" + p.H + ", " + p.Fps + " fps, " + p.Seconds + " s, " + p.Created + "/" + x.Created); Is(made.Size < x.After(false) * 1.3, "no bigger than promised");
+            }
+            Is(w.Items().First(i => i.Name == "silent (small).mp4").Status == Status.Keep, "a video you kept is still kept"); var e = w.Store.Since(DateTime.MinValue); Is(e.Shrunk == 3 && e.Kept == 1 && e.ClearedBytes == sizes - big.Now - turned.Now - quiet.Now, "the stats count what was saved");
+            Is(!Directory.GetFiles(root).Any(f => f.EndsWith("part")), "no half-finished files are left"); File.WriteAllLines(Path.Combine(data, "sent.txt"), new[] { big.Item.Path, turned.Item.Path, silent.Path });
+            var last = c.First(x => x.Item.Name == "already small.mp4"); w.Shrinker.Full = true; w.Shrinker.Add(last); while (last.Step != Step.Working) Pump(5); bool closed = false; w.Closed += (o, x) => closed = true; w.Close(); Is(!closed, "closing waits for the file in hand"); for (int n = 0; n < 200 && !closed; n++) Pump(50); Is(closed && File.Exists(last.Item.Path) && !Directory.GetFiles(root).Any(f => f.EndsWith("part")), "then it closes, with nothing left behind");
             Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
         }
 
@@ -111,7 +198,7 @@ namespace Declutr
             // ----- the real window, off the screen -----
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var w = new MainWindow(Path.Combine(data, "ui"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
-            w.Settings.Theme = "light"; Look.Use("light"); w.Background = Look.Back; w.Settings.Skip.Add("Left out"); Is(!w.Settings.Muted, "sound is on to begin with"); w.Settings.Muted = true; /* no beeps while testing */ w.Show(); w.Home(); Pump(300); Shot(w, "1-welcome");
+            w.Settings.Theme = "light"; w.Paint(); w.Settings.Skip.Add("Left out"); Is(!w.Settings.Muted, "sound is on to begin with"); w.Settings.Muted = true; /* no beeps while testing */ w.Show(); w.Home(); Pump(300); Shot(w, "1-welcome");
             var faces = w.FontFamily.GetTypefaces().Select(f => { GlyphTypeface g; return f.TryGetGlyphTypeface(out g) ? g.FontUri.LocalPath.ToLowerInvariant() : ""; }).ToList();
             Is(faces.Any(f => f.EndsWith("hostgrotesk-medium.ttf")) && faces.Any(f => f.EndsWith("hostgrotesk-bold.ttf")), "both weights of Host Grotesk load from inside the app");
             w.Open(root); Pump(2500); Shot(w, "2-home");
@@ -127,6 +214,9 @@ namespace Declutr
             }
             w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
             }
+            Press(w, "Similar photos"); Pump(3000); Shot(w, "25-similar"); Press(w, "Keep the best, bin the rest"); Pump(400); Shot(w, "26-similar-sorted"); var sim = w.Items().Where(i => i.Status == Status.Bin).ToList(); Is(sim.Count == 2 && sim.All(i => i.Size > 1000000 && File.Exists(i.Path)) && w.Items().Count(i => i.Status == Status.Keep) == 1, "similar photos: one is kept, the rest wait in the Bin");
+            typeof(MainWindow).GetMethod("ShowLarge", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, new object[] { w.Items().Where(i => i.Folder.EndsWith("Burst")).ToList(), w.Items().First(i => i.Name == "burst 2.jpg"), new Action(() => { }) }); Pump(900); Shot(w, "27-large"); w.LargeKey(Key.Right); w.LargeKey(Key.Escape); Is(w.LargeKey == null, "a large photo closes again");
+            foreach (var i in w.Items()) if (i.Status != Status.None) w.Store.Set(i, Status.None);
             d = Start(w, i => !i.Folder.EndsWith("Clips"), "Everything else"); Pump(1200); Shot(w, "4-photo");
             d.Press(Key.M, false, false); Is(!new Settings(Path.Combine(data, "ui")).Muted, "turning sound on is remembered"); d.Press(Key.M, false, false); Is(new Settings(Path.Combine(data, "ui")).Muted, "and so is turning it off");
             var first = d.Current; d.Press(Key.Left, false, false); Pump(90); Shot(w, "5-binning"); Pump(500);
@@ -136,9 +226,11 @@ namespace Declutr
             for (int n = 0; n < 5; n++) d.Press(n % 2 == 0 ? Key.Left : Key.Right, false, false);
             Pump(800); Is(d.Showing != null && d.Showing.Item == d.Current, "five quick presses keep up");
             for (int n = 0; n < 5; n++) d.Press(Key.Z, false, true); Pump(400); Is(d.Current == first && w.Items().Count(i => i.Status == Status.Bin) == 0, "Ctrl+Z five times undoes all five");
+            string sorted = Path.Combine(data, "Sorted"); Directory.CreateDirectory(sorted); w.Settings.MoveTo = sorted; var goes = d.Current; int had = d.Left; d.Press(Key.F, false, false); Pump(120); Shot(w, "5-moving"); Pump(900); Is(!File.Exists(goes.Path) && File.Exists(Path.Combine(sorted, goes.Name)) && d.Left == had - 1 && d.Current != goes, "F moves the file to your folder and goes on");
+            d.Press(Key.Z, false, true); Pump(1000); Is(File.Exists(goes.Path) && !File.Exists(Path.Combine(sorted, goes.Name)) && d.Current == goes && d.Left == had && goes.Status == Status.None && d.Showing != null && !d.Showing.Failed, "undo brings it back");
             d.Press(Key.Up, false, false); Is(first.Status == Status.Later, "up saves for later");
             while (d.Current != null) { if (d.Current.Name == "turned.jpg" || d.Current.Name == "broken.jpg" || d.Current.Name == "broken.mp4" || d.Current.Name.EndsWith(".webp")) { Pump(1500); Shot(w, "6-" + (d.Current.Name.EndsWith(".webp") ? "webp" : d.Current.Name.Replace('.', '-'))); if (d.Current.Name == "turned.jpg") Is(d.Showing.Height > d.Showing.Width, "a photo taken upright is shown upright"); } d.Press(Key.Left, false, false); }
-            Pump(500); Shot(w, "7-finished"); w.Settings.Theme = "dark"; Look.Use("dark"); w.Background = Look.Back; w.ShowBin(); Pump(900); Shot(w, "8-bin-dark"); 
+            Pump(500); Shot(w, "7-finished"); w.Settings.Theme = "dark"; w.Paint(); w.ShowBin(); Pump(900); Shot(w, "8-bin-dark"); 
             var bin = w.Items().Where(i => i.Status == Status.Bin).ToList(); string sent = null; w.Emptied = s => sent = s;
             var locked = Named(bin, "broken.jpg");
             using (new FileStream(locked.Path, FileMode.Open, FileAccess.Read, FileShare.None))
@@ -155,6 +247,7 @@ namespace Declutr
             Is(Recycle.MoveToPile(locked, root) == Fate.Moved && File.Exists(Path.Combine(root, Scanner.PileName, "Broken", "broken.jpg")), "moving to a folder keeps the subfolder");
             w.Home(); Pump(1200); Shot(w, "11-home-dark"); Press(w, "Months"); Pump(700); Shot(w, "12-months"); w.Home(); Pump(200); Press(w, "Folders"); Pump(700); Shot(w, "13-folders");
             w.Home(); Pump(200); Press(w, "Exact copies"); Pump(1500); Shot(w, "14-copies"); w.Listen(Act.Bin); Pump(300); Shot(w, "15-settings");
+            w.ShowSettings(); Pump(200); w.SettingsView.ScrollToVerticalOffset(260); Pump(100); double at = w.SettingsView.VerticalOffset; Shot(w, "19-settings-down"); Press(w, "Dark"); Pump(200); Is(at > 200 && w.SettingsView.VerticalOffset == at && w.Settings.Theme == "system", "Settings stays where it was scrolled to when the colours change"); Press(w, "Same as Windows"); Pump(200); Is(w.SettingsView.VerticalOffset == at && !Look.Dark, "twice"); Shot(w, "19-settings-light"); Press(w, "On"); Pump(100); Is(w.SettingsView.VerticalOffset == at, "and when something is switched"); Press(w, "Off"); Pump(100); Press(w, "Light"); Pump(200);
             string fake = Path.Combine(data, "app", "Declutr.exe"); Directory.CreateDirectory(Path.GetDirectoryName(fake)); File.WriteAllText(fake, "old"); w.Home(); Pump(200); w.Settings.LastVersion = "0.1";
             var k = new System.Security.Cryptography.RSACryptoServiceProvider(2048); byte[] app = { 1, 2, 3 }; string sha = BitConverter.ToString(new System.Security.Cryptography.SHA256Cng().ComputeHash(app)).Replace("-", "").ToLowerInvariant();
             string note = "version=99.0\nsha256=" + sha + "\nsignature=" + Convert.ToBase64String(k.SignData(System.Text.Encoding.UTF8.GetBytes("Declutr update\n99.0\n" + sha), System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1));

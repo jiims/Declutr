@@ -2,7 +2,7 @@
 
 A free photo and video cleaner for Windows. Choose any folder, and Declutr shows what is in it one at a time, the biggest first: **left to bin, right to keep, up to save for later**. Use the arrow keys, your own keys, the mouse or a touch screen.
 
-Nothing moves while you swipe. When you empty the Bin, your files go to the Windows Recycle Bin, where you can still get them back.
+Binning a file doesn't move it yet. When you empty the Bin, your files go to the Windows Recycle Bin, where you can still get them back.
 
 ## Start
 
@@ -15,9 +15,12 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 - Biggest first, newest, oldest or shuffled
 - Videos, photos, screenshots, months or a single folder
 - Exact copies: finds files that are the same byte for byte, and always leaves one
+- Similar photos: groups shots that look nearly the same, so you can keep the best one
+- Shrink videos: makes big MP4 and MOV videos smaller with the converter in Windows, at 1080p or in their own size
+- Move: one key sends a file to a folder you choose, and undo brings it back
 - Saved for later, undo for every swipe, and choices that are remembered when you come back
 - Videos play right on the card
-- Stats: how many files you binned and kept, and how much space you cleared
+- Stats: charts and numbers for what you binned, kept and cleared, by day, month, time of day, kind and folder, and a CSV file for a spreadsheet
 - Light and dark
 
 | Key | Does | |
@@ -28,11 +31,14 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 | ↓ or Ctrl+Z | Undo | Ctrl+Z always works. |
 | Space, M | Play or pause, sound | |
 | Enter, E | Open in another app, show in its folder | |
+| F | Move to your folder | Shift+F chooses another folder first. |
 | Esc | Back | |
 
 ## How it keeps your files safe
 
 - It has no way to erase a file for good. If Windows would erase a file instead of recycling it (a USB stick, a file too big for the Recycle Bin, a very long path), the file stays where it is and the Bin says why. Some of those can go to a folder called `_Swiped to delete` instead.
+- Moving a file never overwrites another one.
+- A shrunk video is a new file with "(small)" in its name. The original goes to the Recycle Bin only after the new one has been checked for length, picture and sound. If the original can't go there, it stays and the new one is removed. The filming date is kept. The place it was filmed isn't. HDR, 360 degree and multi-track videos are left alone.
 - It stops when the Recycle Bin is full, because Windows would otherwise erase the oldest things in it.
 - A file that changed after you swiped it is left alone.
 - Your photos and videos never leave your PC. Files that are only in the cloud (OneDrive) are skipped, so nothing is downloaded either.

@@ -103,7 +103,7 @@ namespace Declutr
 
     class Deck : Grid
     {
-        struct Past { public Item Item; public Status Before; }
+        struct Past { public Item Item; public Status Before; public Trip Trip; }
         readonly MainWindow app; readonly string title; readonly Func<Item, bool> belongs; readonly bool later;
         List<Item> queue; readonly Stack<Past> past = new Stack<Past>();
         int pos; Order order;
@@ -112,7 +112,7 @@ namespace Declutr
         readonly TextBlock name, facts, place, clock, orderText, sound;
         readonly Slider seek; readonly Grid player; readonly Button undo, bin, soundButton;
         readonly DispatcherTimer tick, wait;
-        bool seeking, paused, dragging; Point from;
+        bool seeking, paused, dragging, returning; Point from;
 
         public Item Current { get { return pos < queue.Count ? queue[pos] : null; } }
         public Card Showing { get { return now; } }
@@ -156,7 +156,8 @@ namespace Declutr
             var b1 = Choice("Bin", Look.IBin, Look.Pink, Look.Ink, Act.Bin, () => Decide(Status.Bin));
             var b2 = Choice("Later", Look.ISave, Look.Lilac, Look.Ink, Act.Later, () => Decide(Status.Later));
             var b3 = Choice("Keep", Look.ICheck, Look.Green, Look.Ink, Act.Keep, () => Decide(Status.Keep));
-            var line = app.Settings.Mirrored ? Look.Row(undo, b3, b2, b1) : Look.Row(undo, b1, b2, b3);
+            var b4 = Choice("Move", Look.IMove, Look.Yellow, Look.Ink, Act.Move, () => Move(false)); b4.ToolTip = "Moves it to your folder now. Undo brings it back. Hold Shift with the key to choose another folder.";
+            var line = app.Settings.Mirrored ? Look.Row(undo, b3, b2, b1, b4) : Look.Row(undo, b1, b2, b3, b4);
             line.HorizontalAlignment = HorizontalAlignment.Center;
             Children.Add(Look.At(Look.Gap(line, 0, 4, 0, 20), 4));
 
@@ -185,7 +186,7 @@ namespace Declutr
             var i = Look.Icon(icon, 20, ink); i.HorizontalAlignment = HorizontalAlignment.Center;
             var t = Look.T(s, 15, ink, true, 4); t.HorizontalAlignment = HorizontalAlignment.Center;
             var b = Look.Btn(Look.Col(i, t, key), back, go, 20, new Thickness(10, 8, 10, 8), false, s); b.ToolTip = null;
-            b.Width = act == Act.Undo ? 96 : 150; b.Margin = new Thickness(6, 0, 6, 0); return b;
+            b.Width = act == Act.Undo || act == Act.Move ? 110 : 150; b.Margin = new Thickness(6, 0, 6, 0); return b;
         }
 
         Size Room() { return new Size(Math.Max(0, stage.ActualWidth), Math.Max(0, stage.ActualHeight)); }
@@ -242,14 +243,27 @@ namespace Declutr
 
         public void Decide(Status s)
         {
-            var i = Current; if (i == null || now == null) return;
+            var i = Current; if (i == null || now == null || returning) return;
             if (!i.Missing) { past.Push(new Past { Item = i, Before = i.Status }); app.Store.Set(i, s); }
             else queue.RemoveAt(pos--);
-            var gone = now; gone.Playing -= Words; gone.Close(); gone.IsHitTestVisible = false; Panel.SetZIndex(gone, 2);
-            double w = Math.Max(600, ActualWidth), side = Side(s);
-            string says; Brush color; Label(s, out says, out color);
+            string says; Brush color; Label(s, out says, out color); Fling(Side(s), s == Status.Later, says, color);
+        }
+
+        /// <summary>Sends this file to your folder at once.</summary>
+        public void Move(bool ask)
+        {
+            var i = Current; if (i == null || now == null || returning) return; if (i.Missing) { Decide(Status.Keep); return; }
+            string folder = app.MoveFolder(ask); if (folder == null || Current != i || now == null) return;
+            if (string.Equals(Path.GetFullPath(folder).TrimEnd('\\'), i.Folder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase)) { app.Toast("It is already in that folder."); return; }
+            now.Close(); var before = i.Status; var t = app.Mover.Send(i, folder, f => { app.Toast(i.Name + " wasn't moved. " + Recycle.Explain(f) + "."); if (IsLoaded) Words(); });
+            past.Push(new Past { Item = i, Before = before, Trip = t }); Fling(0, false, "Moved", Look.Yellow);
+        }
+
+        void Fling(int side, bool rise, string says, Brush color)
+        {
+            var gone = now; gone.Playing -= Words; gone.Close(); gone.IsHitTestVisible = false; Panel.SetZIndex(gone, 2); double w = Math.Max(600, ActualWidth);
             gone.Stamp(says, color, 1, side < 0 ? HorizontalAlignment.Right : side > 0 ? HorizontalAlignment.Left : HorizontalAlignment.Center);
-            gone.Glide(side * w, s == Status.Later ? -Math.Max(500, ActualHeight) : gone.Move.Y + 40, side * 16, 230, () => stage.Children.Remove(gone));
+            gone.Glide(side * w, rise ? -Math.Max(500, ActualHeight) : side == 0 ? Math.Max(500, ActualHeight) : gone.Move.Y + 40, side * 16, 230, () => stage.Children.Remove(gone));
             dragging = false; if (stage.IsMouseCaptured) stage.ReleaseMouseCapture();
             pos++; now = null; var up = next; next = null; Show(up);
         }
@@ -258,12 +272,21 @@ namespace Declutr
 
         public void Undo()
         {
-            if (past.Count == 0) return;
+            if (past.Count == 0 || returning) return;
             var p = past.Pop(); var was = p.Item.Status;
+            if (p.Trip != null)
+            {
+                // The file has to be back in its folder before its card can show it.
+                returning = true; app.Mover.Back(p.Trip, ok => { returning = false; if (!ok) { app.Toast(p.Item.Name + " couldn't be brought back. It is in " + (p.Trip.To == null ? "the folder you chose" : Path.GetDirectoryName(p.Trip.To)) + "."); past.Push(p); } else if (IsLoaded) Return(p.Item, 0, 400); }); return;
+            }
             if (was != Status.Gone) app.Store.Set(p.Item, p.Before);
+            Return(p.Item, Side(was == Status.Gone ? Status.Bin : was), -400);
+        }
+        void Return(Item i, int side, double y)
+        {
             Discard(now); Discard(next); now = next = null; stage.Children.Clear(); pos--;
             Show(null);
-            if (now != null) { int side = Side(was == Status.Gone ? Status.Bin : was); now.Hold(side * 500, side == 0 ? -400 : 0, side * 10); now.Glide(0, 0, 0, 220, null); }
+            if (now != null) { now.Hold(side * 500, side == 0 ? y : 0, side * 10); now.Glide(0, 0, 0, 220, null); }
         }
 
         // ----- dragging -----
@@ -320,7 +343,7 @@ namespace Declutr
             catch (System.ComponentModel.Win32Exception) { app.Toast("No app on this PC opens this kind of file."); }
         }
 
-        public bool Press(Key k, bool held, bool ctrl)
+        public bool Press(Key k, bool held, bool ctrl, bool shift = false)
         {
             if (ctrl) { if (k == Key.Z && !held) { Undo(); return true; } return false; }
             foreach (var a in app.Settings.Keys) if (a.Value == k)
@@ -330,7 +353,7 @@ namespace Declutr
                 {
                     case Act.Bin: Decide(Status.Bin); break; case Act.Keep: Decide(Status.Keep); break; case Act.Later: Decide(Status.Later); break;
                     case Act.Undo: Undo(); break; case Act.Play: TogglePlay(); break; case Act.Mute: ToggleMute(); break;
-                    case Act.Open: OpenOutside(false); break; case Act.Show: OpenOutside(true); break;
+                    case Act.Open: OpenOutside(false); break; case Act.Show: OpenOutside(true); break; case Act.Move: Move(shift); break;
                 }
                 return true;
             }
