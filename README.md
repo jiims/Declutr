@@ -20,7 +20,7 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 - Shrink videos: makes big MP4 and MOV videos smaller with the converter in Windows, at 1080p or in their own size
 - Move: one key sends a file to a folder you choose, and undo brings it back
 - Saved for later, undo for every swipe, and choices that are remembered when you come back
-- Videos and GIFs play right on the card
+- Videos and GIFs play right on the card, with a volume slider that remembers its level
 - Stats: charts and numbers for what you binned, kept and cleared, by day, month, time of day, kind and folder, and a CSV file for a spreadsheet
 - Light, dark or the same as Windows
 

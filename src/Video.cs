@@ -10,13 +10,13 @@ namespace Declutr
     /// <summary>A small window of its own that the video is drawn in. It can't tilt, so the card hides it while it moves.</summary>
     class Video : HwndHost
     {
-        readonly string path; readonly bool start; bool muted; IntPtr hwnd; IPlayer player; Events events; bool closed;
+        readonly string path; readonly bool start; bool muted; int volume; IntPtr hwnd; IPlayer player; Events events; bool closed;
         public event Action Ready, Failed;
         public int W { get; private set; }
         public int H { get; private set; }
         public TimeSpan Length { get; private set; }
 
-        public Video(string path, bool muted, bool start) { this.path = path; this.muted = muted; this.start = start; IsHitTestVisible = false; Focusable = false; }
+        public Video(string path, bool muted, int volume, bool start) { this.path = path; this.volume = volume; this.muted = muted; this.start = start; IsHitTestVisible = false; Focusable = false; }
 
         protected override HandleRef BuildWindowCore(HandleRef parent)
         {
@@ -41,7 +41,7 @@ namespace Declutr
             {
                 SizeI a, b; if (player.GetNativeVideoSize(out a, out b) != 0 || a.W == 0) { Fail(); return; }
                 bool wide = b.W > 0 && b.H > 0; W = wide ? b.W : a.W; H = wide ? b.H : a.H;
-                Length = Read(false); player.SetMute(muted); player.SetVolume(0.8f);
+                Length = Read(false); player.SetMute(muted); player.SetVolume(volume / 100f);
                 if (Ready != null) Ready();
                 if (start) player.Play(); else player.Pause();
             }
@@ -59,6 +59,8 @@ namespace Declutr
             set { if (player == null) return; var p = new Prop { Kind = 20, Value = value.Ticks }; Guid g = Guid.Empty; player.SetPosition(ref g, ref p); }
         }
         public bool Muted { set { muted = value; if (player != null) player.SetMute(value); } }
+        /// <summary>1 to 100.</summary>
+        public int Volume { get { float v = 0; if (player != null) player.GetVolume(out v); return (int)Math.Round(v * 100); } set { volume = value; if (player != null) player.SetVolume(value / 100f); } }
         public void Play() { if (player != null) player.Play(); }
         public void Pause() { if (player != null) player.Pause(); }
         public void Close()

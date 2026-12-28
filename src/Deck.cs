@@ -63,11 +63,11 @@ namespace Declutr
             Clip = new RectangleGeometry(new Rect(0, 0, Width, Height), 22, 22);
         }
 
-        public void Play(bool muted, bool start)
+        public void Play(Settings set, bool start)
         {
             if (Item.Gif) { if (gif == null) gif = new Gif(Item.Path, start, b => { gifShown = true; picture.Source = b; if (natural == 0) { natural = Math.Max(b.PixelWidth, b.PixelHeight); aspect = b.PixelWidth / (double)b.PixelHeight; Fit(room); } }); return; }
             if (Player != null) return;
-            var p = Player = new Video(Item.Path, muted, start) { Visibility = Visibility.Hidden };
+            var p = Player = new Video(Item.Path, set.Muted, set.Volume, start) { Visibility = Visibility.Hidden };
             p.Ready += () => { if (Player != p) return; aspect = p.W / (double)p.H; note.Text = ""; Failed = false; Fit(room); still = true; See(); if (Playing != null) Playing(); };
             p.Failed += () => { if (Player != p) return; Failed = true; note.Text = "Windows can't play this video here. You can still open it in another app."; Close(); if (Playing != null) Playing(); };
             Children.Insert(2, p); p.Visibility = Visibility.Visible; still = false; p.Width = p.Height = 1;
@@ -106,6 +106,29 @@ namespace Declutr
         }
     }
 
+    /// <summary>The sound button with the volume beside it. All the way down is the same as off, and turning it on again brings the old level back.</summary>
+    class Sound : StackPanel
+    {
+        readonly Settings set; readonly Func<Video> player; readonly TextBlock text = Look.T("", 13, Look.Text, true); readonly Button button; bool drawing;
+        public readonly Slider Level;
+        public Sound(Settings set, Func<Video> player)
+        {
+            this.set = set; this.player = player; Orientation = Orientation.Horizontal; VerticalAlignment = VerticalAlignment.Center;
+            text.MinWidth = 68; text.TextAlignment = TextAlignment.Center; button = Look.Btn(text, Look.Panel, Toggle, 14, new Thickness(12, 3, 12, 3), false);
+            Level = new Slider { Maximum = 100, Width = 100, Focusable = false, IsMoveToPointEnabled = true, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) }; System.Windows.Automation.AutomationProperties.SetName(Level, "Volume");
+            Level.ValueChanged += (s, e) => { if (drawing) return; int v = (int)Math.Round(e.NewValue); set.Muted = v == 0; if (v > 0) set.Volume = v; Apply(); };
+            Level.PreviewMouseLeftButtonUp += (s, e) => set.Save(); MouseWheel += (s, e) => { e.Handled = true; Level.Value += e.Delta > 0 ? 5 : -5; set.Save(); };
+            Children.Add(button); Children.Add(Level); Draw();
+        }
+        public void Toggle() { set.Muted = !set.Muted; set.Save(); Apply(); }
+        void Apply() { var p = player(); if (p != null) { p.Volume = set.Volume; p.Muted = set.Muted; } Draw(); }
+        public void Draw()
+        {
+            bool off = set.Muted; text.Text = off ? "Sound: off" : "Sound: on"; text.Foreground = off ? Look.Ink : Look.Text; button.Background = off ? Look.Yellow : Look.Panel;
+            button.ToolTip = (off ? "Turn the sound on (" : "Turn the sound off (") + MainWindow.KeyName(set.Keys[Act.Mute]) + ")"; Level.ToolTip = off ? "Volume" : "Volume: " + set.Volume + "%"; drawing = true; Level.Value = off ? 0 : set.Volume; drawing = false;
+        }
+    }
+
     class Deck : Grid
     {
         struct Past { public Item Item; public Status Before; public Trip Trip; }
@@ -114,8 +137,8 @@ namespace Declutr
         int pos; Order order;
         Card now, next;
         readonly Grid stage = new Grid { ClipToBounds = false, Background = Brushes.Transparent };
-        readonly TextBlock name, facts, place, clock, orderText, sound;
-        readonly Slider seek; readonly Grid player; readonly Button undo, bin, soundButton;
+        readonly TextBlock name, facts, place, clock, orderText;
+        readonly Slider seek; readonly Grid player; readonly Button undo, bin; public readonly Sound Sound;
         readonly DispatcherTimer tick, wait;
         bool seeking, paused, dragging, returning; Point from;
 
@@ -152,8 +175,7 @@ namespace Declutr
             seek.PreviewMouseLeftButtonUp += (s, e) => { seeking = false; Seek(seek.Value); };
             seek.ValueChanged += (s, e) => { if (seeking) Seek(seek.Value); };
             clock = Look.Gap(Look.T("", 13, Look.Soft), 12, 0, 12); clock.VerticalAlignment = VerticalAlignment.Center;
-            sound = Look.T("", 13, Look.Text, true);
-            player.Children.Add(seek); player.Children.Add(Look.At(clock, 0, 1)); soundButton = Look.Btn(sound, Look.Panel, ToggleMute, 14, new Thickness(12, 3, 12, 3), false); player.Children.Add(Look.At(soundButton, 0, 2));
+            player.Children.Add(seek); player.Children.Add(Look.At(clock, 0, 1)); Sound = new Sound(app.Settings, () => now == null ? null : now.Player); player.Children.Add(Look.At(Sound, 0, 2));
             Children.Add(Look.At(player, 3));
 
             // the choices
@@ -229,8 +251,6 @@ namespace Declutr
             place.Text = i == null ? "" : (pos + 1).ToString("N0") + " of " + queue.Count.ToString("N0") + (app.Scan.Done ? "" : ", still looking for more");
             name.Text = i == null ? "" : i.Name; name.ToolTip = i == null ? null : i.Path;
             facts.Text = i == null ? "" : Say.Bytes(i.Size) + "   ·   " + i.Taken.ToString("d MMM yyyy") + "   ·   " + app.Short(i.Folder);
-            bool off = app.Settings.Muted; sound.Text = off ? "Sound: off" : "Sound: on"; sound.Foreground = off ? Look.Ink : Look.Text; soundButton.Background = off ? Look.Yellow : Look.Panel;
-            soundButton.ToolTip = (off ? "Turn the sound on (" : "Turn the sound off (") + MainWindow.KeyName(app.Settings.Keys[Act.Mute]) + ")";
             player.Visibility = now != null && now.Player != null ? Visibility.Visible : Visibility.Hidden;
         }
 
@@ -324,13 +344,12 @@ namespace Declutr
         void Settle() { if (now != null) { now.Stamp("", Look.Pink, 0, HorizontalAlignment.Center); now.Glide(0, 0, 0, 160, null); } }
 
         // ----- video -----
-        void StartVideo() { if (now != null && now.Moves && !now.Item.Missing && !now.Started && (IsLoaded || now.Item.Gif)) { now.Play(app.Settings.Muted, !paused); Words(); } }
+        void StartVideo() { if (now != null && now.Moves && !now.Item.Missing && !now.Started && (IsLoaded || now.Item.Gif)) { now.Play(app.Settings, !paused); Words(); } }
         void TogglePlay()
         {
             if (now == null || !now.Moves) return;
             paused = !paused; if (!now.Started) StartVideo(); else now.Pause(paused);
         }
-        void ToggleMute() { app.Settings.Muted = !app.Settings.Muted; app.Settings.Save(); if (now != null && now.Player != null) now.Player.Muted = app.Settings.Muted; Words(); }
         void Seek(double part) { if (now != null && now.Player != null) now.Player.Position = TimeSpan.FromSeconds(now.Player.Length.TotalSeconds * part); }
         void Tick()
         {
@@ -356,7 +375,7 @@ namespace Declutr
                 switch (a.Key)
                 {
                     case Act.Bin: Decide(Status.Bin); break; case Act.Keep: Decide(Status.Keep); break; case Act.Later: Decide(Status.Later); break;
-                    case Act.Undo: Undo(); break; case Act.Play: TogglePlay(); break; case Act.Mute: ToggleMute(); break;
+                    case Act.Undo: Undo(); break; case Act.Play: TogglePlay(); break; case Act.Mute: Sound.Toggle(); break;
                     case Act.Open: OpenOutside(false); break; case Act.Show: OpenOutside(true); break; case Act.Move: Move(shift); break;
                 }
                 return true;
