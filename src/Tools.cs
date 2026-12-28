@@ -61,7 +61,7 @@ namespace Declutr
                 all.Children.Clear(); var ex = Copies.Extras(g); var best = g.FirstOrDefault(i => i.Status != Status.Bin && i.Status != Status.Gone);
                 var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
                 var b = Look.Btn(Look.T(ex.Count == 0 ? "Sorted" : "Keep the best, bin the rest", 14, Look.Ink, true), ex.Count == 0 ? Look.Green : Look.Pink, () => { if (best.Status == Status.None) Store.Set(best, Status.Keep); foreach (var i in ex) Store.Set(i, Status.Bin); fill(); changed(); }); b.IsEnabled = ex.Count > 0;
-                DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); var h = Look.T(Say.Count(g.Count, "photo", "photos") + ", " + Say.Bytes(g.Sum(i => i.Size)), 16, Look.Text, true); h.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(h); all.Children.Add(head);
+                DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); var h = Look.T(Say.Count(g.Count, "photo", "photos") + Say.Dot + Say.Bytes(g.Sum(i => i.Size)), 16, Look.Text, true); h.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(h); all.Children.Add(head);
                 var row = new WrapPanel(); all.Children.Add(row);
                 foreach (var i0 in g)
                 {

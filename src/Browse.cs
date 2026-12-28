@@ -138,7 +138,7 @@ namespace Declutr
             {
                 var all = snap.Where(i => i.Status != Status.Gone && !i.Missing && which(i)).ToList(); int left = all.Count(Fresh); seen = snap.Count + "|" + Scan.Done;
                 var list = Sorted.By(filter == 0 ? all : all.Where(i => Fresh(i) == (filter == 1)), order); tiles.Set(list, top); swipe.IsEnabled = left > 0;
-                sub.Text = Say.Files(all.Count) + ", " + Say.Bytes(all.Sum(i => i.Size)) + ". " + (left == 0 ? "Every one has a choice." : left.ToString("N0") + " left to swipe.") + (Scan.Done ? "" : " Still looking for more.");
+                sub.Text = Say.Files(all.Count, all.Sum(i => i.Size)) + ". " + (left == 0 ? "Every one has a choice." : left.ToString("N0") + " left to swipe.") + (Scan.Done ? "" : " Still looking for more.");
                 empty.Text = list.Count > 0 ? "" : !Scan.Done ? "Still looking through the folder." : filter == 1 ? "Nothing left to swipe here." : filter == 2 ? "Nothing here has a choice yet." : "Nothing here.";
             };
             Action bar = null; bar = () =>

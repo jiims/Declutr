@@ -129,6 +129,8 @@ namespace Declutr
         }
         public static string Count(int n, string one, string many) { return n.ToString("N0") + " " + (n == 1 ? one : many); }
         public static string Files(int n) { return Count(n, "file", "files"); }
+        public const string Dot = "   ·   ";      // between numbers, where a comma would make them look like one
+        public static string Files(int n, long bytes) { return Files(n) + Dot + Bytes(bytes); }
         public static string Time(TimeSpan t) { return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss"); }
     }
 

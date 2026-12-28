@@ -204,7 +204,7 @@ namespace Declutr
                 var update = Look.Gap(Look.Btn(Look.T("Restart to update", 14, Look.Ink, true), Look.Yellow, () => { Restart = true; Close(); }, 20, null, true, Updater == null ? "" : "Version " + Updater.NewVersion), 0, 0, 10);
                 if (Updater == null || Updater.NewVersion == null) update.Visibility = Visibility.Collapsed;
                 var right = Look.Row(update, Look.Gap(Look.Quiet("Stats", ShowStats), 0, 0, 10), Look.Gap(Look.Quiet("Change folder", Ask), 0, 0, 10), Look.Round(Look.IGear, "Settings", ShowSettings)); right.VerticalAlignment = VerticalAlignment.Top; DockPanel.SetDock(right, Dock.Right); head.Children.Add(right);
-                string take = (all == 0 ? (!Scan.Done ? "Looking" : done == 0 ? "No photos or videos found" : "Nothing left to swipe") : (Scan.Done ? "" : "Still looking. So far, ") + Say.Files(all) + " left to swipe, " + Say.Bytes(allB)) + (done > 0 ? ", " + done.ToString("N0") + " already swiped" : "") + ", in " + Scan.Root;
+                string take = (all == 0 ? (!Scan.Done ? "Looking" : done == 0 ? "No photos or videos found" : "Nothing left to swipe") : (Scan.Done ? "" : "Still looking. So far, ") + Say.Files(all) + " left to swipe" + Say.Dot + Say.Bytes(allB)) + (done > 0 ? Say.Dot + done.ToString("N0") + " already swiped" : "") + Say.Dot + "in " + Scan.Root;
                 var sub = Look.T(take, 15, Look.Soft); sub.ToolTip = take;
                 head.Children.Add(Look.Col(Look.T(App.Name, 34, Look.Text, true), sub));
                 g.Children.Add(Look.At(head, 0, 0, 5));
@@ -319,7 +319,7 @@ namespace Declutr
                 Func<Item, string, string, int, int, long, Func<Item, bool>, UIElement> line = (cover, name, title, all, left, size, which) =>
                 {
                     var go = Look.Btn(Look.T(left == 0 ? "Done" : "Swipe", 14, Look.Ink, true), left == 0 ? Look.Green : Look.Yellow, () => Swipe(title, which)); go.IsEnabled = left > 0; Action see = () => Browse(title, which);
-                    var s = Strip(Pic(cover, 64, 64, 12), Look.Col(Look.T(name, 16, Look.Text, true), Look.T(Say.Files(all) + ", " + Say.Bytes(size) + (left < all ? "   ·   " + (all - left).ToString("N0") + " swiped" : ""), 14, Look.Soft)), go, Look.Gap(Look.Btn(Look.T("See all", 14, Look.Text, true), Look.Back, see), 0, 0, 8));
+                    var s = Strip(Pic(cover, 64, 64, 12), Look.Col(Look.T(name, 16, Look.Text, true), Look.T(Say.Files(all, size) + (left < all ? "   ·   " + (all - left).ToString("N0") + " swiped" : ""), 14, Look.Soft)), go, Look.Gap(Look.Btn(Look.T("See all", 14, Look.Text, true), Look.Back, see), 0, 0, 8));
                     s.Cursor = Cursors.Hand; s.MouseLeftButtonUp += (o, e) => { e.Handled = true; see(); }; return s;
                 };
                 if (!months && groups.Count > 1) { var every = groups.SelectMany(x => x).ToList(); string top = Short(Scan.Root); rows.Add(new RowOf { Make = () => line(every.FirstOrDefault(i => !i.Video) ?? every[0], top + ", with every folder in it", top, every.Count, every.Count(Fresh), every.Sum(i => i.Size), i => true) }); }
@@ -372,7 +372,7 @@ namespace Declutr
             {
                 lines.Children.Clear(); var ex = Copies.Extras(g);
                 var head = new DockPanel(); var b = Look.Btn(Look.T(ex.Count == 0 ? "Sorted" : "Bin the extra copies", 14, Look.Ink, true), ex.Count == 0 ? Look.Green : Look.Pink, () => { foreach (var i in ex) Store.Set(i, Status.Bin); fill(); changed(); }); b.IsEnabled = ex.Count > 0;
-                DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); var h = Look.T(g.Count + " copies, " + Say.Bytes(g[0].Size) + " each", 16, Look.Text, true); h.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(h); lines.Children.Add(head);
+                DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); var h = Look.T(g.Count + " copies" + Say.Dot + Say.Bytes(g[0].Size) + " each", 16, Look.Text, true); h.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(h); lines.Children.Add(head);
                 foreach (var i0 in g)
                 {
                     var i = i0; bool gone = i.Status == Status.Gone, binned = i.Status == Status.Bin; var line = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
@@ -394,7 +394,7 @@ namespace Declutr
             var whole = Binned(); var others = new HashSet<Item>(elsewhere); int far = whole.Count(others.Contains); if (far == 0 || far == whole.Count) binHere = false;
             var bin = Sorted.By(binHere ? whole.Where(i => !others.Contains(i)) : whole, Order.Biggest); string gone = unplugged == 0 ? "" : " " + Say.Files(unplugged) + " more " + (unplugged == 1 ? "is" : "are") + " on a drive that isn't connected.";
             if (bin.Count == 0) { var e = Look.T("What you swipe away waits here until you empty the Bin.", 16, Look.Soft); e.HorizontalAlignment = HorizontalAlignment.Center; e.VerticalAlignment = VerticalAlignment.Center; Turn(Frame("The Bin is empty", gone.Trim(), e, Look.Quiet("Open the Windows Recycle Bin", OpenRecycleBin)), again); return; }
-            Func<string> summary = () => { var left = bin.Where(i => i.Status == Status.Bin).ToList(); int o = left.Count(others.Contains); return Say.Files(left.Count) + ", " + Say.Bytes(left.Sum(i => i.Size)) + (o > 0 && o < left.Count ? ", " + o.ToString("N0") + " from other folders" : o > 0 ? ", all from other folders" : "") + ". Still in their folders until you empty the Bin." + gone; };
+            Func<string> summary = () => { var left = bin.Where(i => i.Status == Status.Bin).ToList(); int o = left.Count(others.Contains); return Say.Files(left.Count, left.Sum(i => i.Size)) + (o > 0 && o < left.Count ? Say.Dot + o.ToString("N0") + " from other folders" : o > 0 ? Say.Dot + "all from other folders" : "") + ". Still in their folders until you empty the Bin." + gone; };
             var list = Rows(); var rows = new ObservableCollection<RowOf>(); TextBlock sub = null;
             foreach (var i0 in bin)
             {

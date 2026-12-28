@@ -287,7 +287,7 @@ namespace Declutr
         {
             var i = Current; undo.IsEnabled = past.Count > 0; orderText.Text = order == Order.Biggest ? "Biggest first" : order == Order.Newest ? "Newest first" : order == Order.Oldest ? "Oldest first" : "Shuffled";
             int n; long size; app.Binned(out n, out size);
-            bin.Content = Look.T(n == 0 ? "Bin is empty" : "Bin: " + n.ToString("N0") + ", " + Say.Bytes(size), 14, Look.Ink, true);
+            bin.Content = Look.T(n == 0 ? "Bin is empty" : "Bin: " + Say.Files(n, size), 14, Look.Ink, true);
             place.Text = i == null ? "" : (pos + 1).ToString("N0") + " of " + queue.Count.ToString("N0") + (app.Scan.Done ? "" : ", still looking for more");
             name.Text = i == null ? "" : i.Name; name.ToolTip = i == null ? null : i.Path;
             facts.Text = i == null ? "" : Say.Bytes(i.Size) + "   ·   " + i.Taken.ToString("d MMM yyyy") + "   ·   " + app.Short(i.Folder);
