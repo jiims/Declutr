@@ -24,7 +24,7 @@ namespace Declutr
         Copies copies;
         readonly Grid page = new Grid(), over = new Grid();
         readonly DispatcherTimer beat; const double BarHeight = 36; readonly DockPanel bar = new DockPanel();
-        Action refresh, up; bool sawDone; Act? listening;
+        Action refresh; bool sawDone; Act? listening;
         List<Item> snap = new List<Item>();
         public Deck Deck { get { return page.Children.Count > 0 ? page.Children[0] as Deck : null; } }
 
@@ -39,7 +39,7 @@ namespace Declutr
             // A maximised window hangs a little over the edges of the screen, so pull its contents back in.
             StateChanged += (s, e) => { var b = SystemParameters.WindowResizeBorderThickness; root.Margin = WindowState == WindowState.Maximized ? b : new Thickness(0); PaintBar(); };
             Mover = new Mover(Dispatcher, Store) { Busy = Work }; Paint();
-            PreviewKeyDown += OnKey;
+            PreviewKeyDown += OnKey; PreviewMouseUp += (s, e) => { if (e.ChangedButton != MouseButton.XButton1) return; e.Handled = true; string on = over.Children.Count > 0 ? over.Tag as string : null; if (on == "large" && LargeKey != null) LargeKey(Key.Escape); else if (on == "ask") CloseAsk(); else if (on == null && Scan.Root != "") Back(); };
             Drop += (s, e) => { var f = e.Data.GetData(DataFormats.FileDrop) as string[]; if (f != null && f.Length > 0) Open(Directory.Exists(f[0]) ? f[0] : Path.GetDirectoryName(f[0])); };
             Closed += (s, e) => { if (Deck != null) Deck.Leave(); Scan.Stop(); if (copies != null) copies.Stop = true; if (similar != null) similar.Stop = true; if (Shrinker != null) Shrinker.Stop = true; Store.Dispose(); };
             beat = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) }; beat.Tick += (s, e) => Beat(); beat.Start();
@@ -127,8 +127,26 @@ namespace Declutr
 
         void Ask() { string f = FolderPicker.Ask(this, Settings.Folder); if (f != null) Open(f); }
 
-        void Turn(UIElement e, Action again) { if (Deck != null) Deck.Leave(); page.Children.Clear(); page.Children.Add(e); refresh = again; up = null; listening = null; }
-        void Back() { if (up != null) up(); else Home(); }
+        /// <summary>A page that Back can return to. Return brings it up to date.</summary>
+        class Stop { public UIElement Page; public Action Refresh, Return; public double Y; }
+        readonly Stack<Stop> trail = new Stack<Stop>(); Stop here;
+        void Put(Stop s) { if (Deck != null) Deck.Leave(); page.Children.Clear(); page.Children.Add(s.Page); here = s; refresh = s.Refresh; listening = null; }
+        void Turn(UIElement e, Action again, Action back = null)
+        {
+            if (here != null && here.Return != null) { var l = ListOn(here.Page); here.Y = l == null ? 0 : l.VerticalOffset; trail.Push(here); }
+            Put(new Stop { Page = e, Refresh = again, Return = back });
+        }
+        /// <summary>To the page you came from, at the same place in its list.</summary>
+        public void Back()
+        {
+            if (trail.Count == 0) { Home(); return; }
+            var s = trail.Pop(); Put(s); s.Return(); page.UpdateLayout(); var l = ListOn(s.Page); if (l != null) { l.ScrollToVerticalOffset(s.Y); l.UpdateLayout(); }
+        }
+        static ScrollViewer ListOn(DependencyObject o)      // not the grid: that keeps its own place
+        {
+            for (int n = 0; n < VisualTreeHelper.GetChildrenCount(o); n++) { var c = VisualTreeHelper.GetChild(o, n); if (c is Tiles) return null; var v = c as ScrollViewer ?? ListOn(c); if (v != null) return v; }
+            return null;
+        }
 
         void OnKey(object s, KeyEventArgs e)
         {
@@ -143,7 +161,7 @@ namespace Declutr
             }
             if (Deck != null)
             {
-                if (k == Key.Escape) { Home(); e.Handled = true; }
+                if (k == Key.Escape) { Back(); e.Handled = true; }
                 else if ((Keyboard.Modifiers & ModifierKeys.Alt) == 0) e.Handled = Deck.Press(k, e.IsRepeat, (Keyboard.Modifiers & ModifierKeys.Control) != 0, (Keyboard.Modifiers & ModifierKeys.Shift) != 0);
             }
             else if (k == Key.Escape && Scan.Root != "") { Back(); e.Handled = true; }
@@ -162,6 +180,7 @@ namespace Declutr
 
         public void Home()
         {
+            trail.Clear(); here = null;
             if (Scan.Root == "") { Welcome(); return; }
             string shown = null; Grid host = new Grid();
             Action draw = () =>
@@ -211,7 +230,7 @@ namespace Declutr
             Turn(host, draw); snap = Scan.Snapshot(); draw();
         }
 
-        void Go(Deck d) { Turn(d, null); }
+        void Go(Deck d) { Turn(d, null, d.Resume); }
         void Swipe(string title, Func<Item, bool> which) { Go(new Deck(this, title, which, Order.Biggest)); }
 
         Border Pic(Item i, double w, double h, double r, int size = Pictures.Thumb)
@@ -296,10 +315,10 @@ namespace Declutr
             {
                 var groups = snap.Where(i => i.Status != Status.Gone && !i.Missing).GroupBy(i => months ? i.Taken.ToString("yyyy-MM") : i.Folder).ToList();
                 groups = months ? groups.OrderByDescending(x => x.Key).ToList() : groups.OrderByDescending(x => x.Sum(i => i.Size)).ToList();
-                var rows = new List<RowOf>(); Action again = () => Groups(months);
+                var rows = new List<RowOf>();
                 Func<Item, string, string, int, int, long, Func<Item, bool>, UIElement> line = (cover, name, title, all, left, size, which) =>
                 {
-                    var go = Look.Btn(Look.T(left == 0 ? "Done" : "Swipe", 14, Look.Ink, true), left == 0 ? Look.Green : Look.Yellow, () => Swipe(title, which)); go.IsEnabled = left > 0; Action see = () => Browse(title, which, again);
+                    var go = Look.Btn(Look.T(left == 0 ? "Done" : "Swipe", 14, Look.Ink, true), left == 0 ? Look.Green : Look.Yellow, () => Swipe(title, which)); go.IsEnabled = left > 0; Action see = () => Browse(title, which);
                     var s = Strip(Pic(cover, 64, 64, 12), Look.Col(Look.T(name, 16, Look.Text, true), Look.T(Say.Files(all) + ", " + Say.Bytes(size) + (left < all ? "   ·   " + (all - left).ToString("N0") + " swiped" : ""), 14, Look.Soft)), go, Look.Gap(Look.Btn(Look.T("See all", 14, Look.Text, true), Look.Back, see), 0, 0, 8));
                     s.Cursor = Cursors.Hand; s.MouseLeftButtonUp += (o, e) => { e.Handled = true; see(); }; return s;
                 };
@@ -312,7 +331,7 @@ namespace Declutr
                 }
                 list.ItemsSource = rows;
             };
-            Turn(Frame(months ? "Months" : "Folders", months ? "Click one to see everything in it. By the date in the file's name, or else the date it was last changed." : "Click one to see everything in it. Biggest first, and each shows only the files directly inside it.", list), () => { if (list.Items.Count == 0 || sawDone) draw(); }); draw();
+            Turn(Frame(months ? "Months" : "Folders", months ? "Click one to see everything in it. By the date in the file's name, or else the date it was last changed." : "Click one to see everything in it. Biggest first, and each shows only the files directly inside it.", list), () => { if (list.Items.Count == 0 || sawDone) draw(); }, draw); draw();
         }
 
         // ----- exact copies -----

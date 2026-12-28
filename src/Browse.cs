@@ -16,7 +16,7 @@ namespace Declutr
         public const double Smallest = 90, Largest = 420; const double Gap = 10;
         class Tile { public Item Item; public Border Box; public Image Picture; public TextBlock Name; public Border Mark, Kind; public TextBlock None; public int Asked, Turn; public Gif Gif; public BitmapSource Still; }
         readonly MainWindow app; readonly Canvas canvas = new Canvas(); readonly Dictionary<int, Tile> shown = new Dictionary<int, Tile>(); readonly Stack<Tile> spare = new Stack<Tile>();
-        List<Item> items = new List<Item>(); double want, side, rowHeight = 1; int columns = 1, anchor, at = -1; bool placing;
+        List<Item> items = new List<Item>(); double want, side, rowHeight = 1, spot; int columns = 1, anchor, at = -1; bool placing;
         public Action<Item> Open; public Action<double> Resized;
 
         public Tiles(MainWindow app, double size)
@@ -25,7 +25,7 @@ namespace Declutr
             ScrollChanged += (s, e) =>
             {
                 if (placing) return; if (e.ViewportWidthChange != 0) { Arrange(); return; }
-                if (e.VerticalChange != 0) anchor = (int)(VerticalOffset / rowHeight + 0.5) * columns; Place();
+                if (e.VerticalChange != 0 && IsLoaded) { spot = VerticalOffset; anchor = (int)(spot / rowHeight + 0.5) * columns; } Place();
             };
             PreviewMouseWheel += (s, e) => { e.Handled = true; if ((Keyboard.Modifiers & ModifierKeys.Control) != 0) Bigger(e.Delta > 0); else ScrollToVerticalOffset(VerticalOffset - e.Delta * 1.3); };
             Loaded += (s, e) => { Arrange(); Focus(); }; Unloaded += (s, e) => { foreach (var t in shown.Values) Release(t); shown.Clear(); spare.Clear(); canvas.Children.Clear(); };
@@ -41,18 +41,18 @@ namespace Declutr
         /// <summary>Shows this list. Where you were and the chosen picture stay, as far as they are still in it.</summary>
         public void Set(List<Item> list, bool top)
         {
-            var chosen = at >= 0 && at < items.Count ? items[at] : null; items = list; at = chosen == null ? -1 : list.IndexOf(chosen); if (top) anchor = 0;
+            var chosen = at >= 0 && at < items.Count ? items[at] : null; items = list; at = chosen == null ? -1 : list.IndexOf(chosen); if (top) { anchor = 0; spot = 0; }
             foreach (int n in shown.Keys.ToList()) if (n >= list.Count || shown[n].Item != list[n]) Remove(n); else Dress(shown[n], n);
             Arrange();
         }
 
         void Arrange()
         {
-            if (ViewportWidth < 50 || placing) return; placing = true;
+            if (ViewportWidth < 50 || placing) return; placing = true; int before = columns; double high = rowHeight;
             // As many as fit at the size asked for, then a little larger so that they fill the row.
             columns = Math.Max(1, (int)((ViewportWidth + 0.5) / (want + Gap))); side = Math.Floor(ViewportWidth / columns) - Gap; rowHeight = side + Gap + (Named ? 24 : 0);
             canvas.Height = Math.Ceiling(items.Count / (double)columns) * rowHeight; UpdateLayout();
-            ScrollToVerticalOffset(anchor / columns * rowHeight); UpdateLayout(); placing = false;
+            if (columns != before || rowHeight != high) spot = anchor / columns * rowHeight; ScrollToVerticalOffset(spot); UpdateLayout(); placing = false;
             foreach (var x in shown) Fit(x.Value, x.Key); Place();
         }
         bool Named { get { return side >= 110; } }
@@ -130,7 +130,7 @@ namespace Declutr
     partial class MainWindow
     {
         public Tiles Tiles;
-        void Browse(string title, Func<Item, bool> which, Action back)
+        void Browse(string title, Func<Item, bool> which)
         {
             var order = Order.Newest; int filter = 0; string seen = null; TextBlock sub = null; Button swipe = null; var empty = Look.T("", 16, Look.Soft); empty.HorizontalAlignment = HorizontalAlignment.Center; empty.VerticalAlignment = VerticalAlignment.Center;
             var tiles = Tiles = new Tiles(this, Settings.GridSize); var tools = new DockPanel { Margin = new Thickness(0, 0, 0, 12) };
@@ -154,7 +154,7 @@ namespace Declutr
             var body = new DockPanel(); DockPanel.SetDock(tools, Dock.Top); body.Children.Add(tools); var stage = new Grid(); stage.Children.Add(tiles); stage.Children.Add(empty); body.Children.Add(stage);
             var f = Frame(title, " ", body, swipe); f.MaxWidth = double.PositiveInfinity; sub = ((StackPanel)((DockPanel)f.Children[0]).Children[2]).Children[1] as TextBlock;
             tiles.Open = i => ShowLarge(tiles.List, i, last => { draw(false); tiles.Mark(last); tiles.Focus(); }, true);
-            Turn(f, () => { if (seen != snap.Count + "|" + Scan.Done) draw(false); }); up = back; f.Unloaded += (s, e) => { if (Tiles == tiles) Tiles = null; Settings.Save(); };
+            Turn(f, () => { if (seen != snap.Count + "|" + Scan.Done) draw(false); }, () => { Tiles = tiles; draw(false); }); f.Loaded += (s, e) => Tiles = tiles; f.Unloaded += (s, e) => { if (Tiles == tiles) Tiles = null; Settings.Save(); };
             bar(); draw(true);
         }
 

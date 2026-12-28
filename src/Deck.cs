@@ -192,7 +192,7 @@ namespace Declutr
 
             // top: back, where we are, order, bin
             var top = Look.Gap(new DockPanel(), 24, 16, 24, 8);
-            var back = Look.Round(Look.IBack, "Back (Esc)", app.Home, false); DockPanel.SetDock(back, Dock.Left); top.Children.Add(back);
+            var back = Look.Round(Look.IBack, "Back (Esc)", app.Back, false); DockPanel.SetDock(back, Dock.Left); top.Children.Add(back);
             bin = Look.Btn(null, Look.Pink, app.ShowBin, 20, null, false, "Open the Bin"); DockPanel.SetDock(bin, Dock.Right); top.Children.Add(bin);
             orderText = Look.T("", 14, Look.Text, true);
             var ob = Look.Gap(Look.Btn(orderText, Look.Panel, NextOrder, 20, null, false, "Change the order"), 0, 0, 10); DockPanel.SetDock(ob, Dock.Right); top.Children.Add(ob);
@@ -233,6 +233,13 @@ namespace Declutr
             var head = queue.Take(pos + (keepCurrent && Current != null ? 1 : 0)).ToList(); var had = new HashSet<Item>(head);
             queue = head; queue.AddRange(Fresh().Where(i => !had.Contains(i)));
             if (keepCurrent && now != null) { Discard(next); next = null; Prepare(); Words(); } else { Discard(now); now = null; Show(null); }
+        }
+        /// <summary>Back from another page, such as the Bin. What was taken back there comes round again, and the rest can still be undone.</summary>
+        public void Resume()
+        {
+            var want = later ? Status.Later : Status.None; var kept = past.Where(p => p.Trip != null || p.Item.Status != want).Reverse().ToList(); var at = Current; past.Clear(); foreach (var p in kept) past.Push(p);
+            if (now != null) now.Close(); if (next != null) next.Close(); stage.Children.Clear(); now = next = null; returning = false;
+            var head = kept.Select(p => p.Item).ToList(); var fresh = Fresh(); if (at != null && fresh.Remove(at)) fresh.Insert(0, at); var had = new HashSet<Item>(head); queue = head; pos = head.Count; queue.AddRange(fresh.Where(i => !had.Contains(i))); Show(null);
         }
         void NextOrder() { order = (Order)(((int)order + 1) % 4); Refill(false); }
 

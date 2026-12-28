@@ -100,6 +100,24 @@ namespace Declutr
             var u = Start(w, i => i.Name == "unfinished.mp4", "Unfinished"); Pump(1500); Is(All<System.Windows.Controls.TextBlock>(u.Showing).Any(t => t.Text == Media.Unfinished) && u.Showing.Player == null, "an unfinished recording is called that"); Shot(w, "72-unfinished");
             w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
         }
+        /// <summary>Back goes to the page before, at the same place.</summary>
+        static int BackPage(string root, string data)
+        {
+            for (int k = 0; k < 40; k++) { string dir = Path.Combine(root, "folder " + k.ToString("00")); Directory.CreateDirectory(dir); for (int n = 0; n < 60; n++) File.WriteAllBytes(Path.Combine(dir, k + "-" + n + ".jpg"), new byte[5000 - k * 60 + n]); }
+            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            var w = new MainWindow(Path.Combine(data, "back"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Paint(); w.Show(); w.Open(root); Pump(1500);
+            Func<string, bool> says = x => All<System.Windows.Controls.TextBlock>(w).Any(t => t.IsVisible && t.Text.Contains(x)); Func<System.Windows.Controls.ScrollViewer> list = () => All<System.Windows.Controls.ScrollViewer>(w).First(v => v.ScrollableHeight > 0);
+            Press(w, "Folders"); Pump(300); double y = list().ScrollableHeight * 0.6; list().ScrollToVerticalOffset(y); Pump(300); y = list().VerticalOffset;
+            var row = All<System.Windows.Controls.TextBlock>(w).First(t => t.Text.StartsWith("folder ") && t.TranslatePoint(new Point(0, 0), w).Y > 250); string name = row.Text; var strip = (DependencyObject)row; while (!(strip is System.Windows.Controls.DockPanel)) strip = VisualTreeHelper.GetParent(strip);
+            Press(strip, "See all"); Pump(600); var g = w.Tiles; Is(g != null && g.List.Count == 60 && says(name), "a folder opens as a grid from halfway down the list"); g.ScrollToVerticalOffset(g.ScrollableHeight * 0.7); Pump(200); double gy = g.VerticalOffset; var first = g.First; Is(gy > 50, "the grid is scrolled");
+            Press(w, "Swipe these"); Pump(300); var d = w.Deck; var one = d.Current; d.Press(Key.Left, false, false); Pump(400); var two = d.Current; d.Press(Key.Right, false, false); Pump(400); var three = d.Current; w.ShowBin(); Pump(300); Is(w.Deck == null && says("1 file, "), "the Bin opens while swiping");
+            w.Back(); Pump(400); Is(w.Deck == d && d.Current == three && d.Left == 58, "Back from the Bin goes on swiping where you were"); d.Undo(); Pump(500); Is(d.Current == two && two.Status == Status.None, "and undo still works"); d.Press(Key.Right, false, false); Pump(400);
+            w.ShowBin(); Pump(200); Press(w, "Take back"); Pump(200); w.Back(); Pump(400); Is(d.Current == three && d.Left == 59, "a file you took back comes round again"); d.Undo(); Pump(500); Is(d.Current == two, "and undo skips it"); d.Press(Key.Right, false, false); Pump(300);
+            w.Back(); Pump(400); Is(w.Tiles == g && w.Deck == null && g.List.Count == 60 && says("59 left to swipe") && Math.Abs(g.VerticalOffset - gy) < 2 && g.First == first && g.Built > 0, "Back from swiping goes to the grid, at the same place");
+            w.Back(); Pump(400); Is(w.Tiles == null && says("Click one to see everything in it") && Math.Abs(list().VerticalOffset - y) < 2 && says(name) && says("1 swiped"), "then to the folders, at the same place and up to date"); Shot(w, "80-folders-again");
+            Press(w, "Swipe"); Pump(300); Is(w.Deck != null, "a folder can be swiped straight from the list"); w.Back(); Pump(300); Is(w.Deck == null && Math.Abs(list().VerticalOffset - y) < 2, "and Back goes to the list"); w.Back(); Pump(200); Is(says("left to swipe") && says("Change folder"), "and then to the start"); w.Back(); Pump(100); Is(says("Change folder"), "where it stays");
+            Start(w, i => true, "All"); Pump(200); w.Back(); Pump(200); Is(says("Change folder"), "swiping from the start page goes back there"); w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
+        }
         static List<Item> ScanAll(string root, Store s, params string[] skip) { var c = new Scanner(root); c.Start(s, skip); c.Wait(); return c.Snapshot(); }
         static Item Named(IEnumerable<Item> l, string n) { return l.First(i => i.Name == n); }
 
@@ -109,7 +127,7 @@ namespace Declutr
             string root = Path.GetFullPath(a[0]), data = Path.GetFullPath(a[1]); shots = Path.GetFullPath(a[2]); Directory.CreateDirectory(shots);
             if (a.Length > 3 && a[3] == "screens") return Screens(root, data, false);
             if (a.Length > 3 && a[3] == "videos") return Screens(root, data, true);
-            if (a.Length > 3 && a[3] == "time") return Timeline(root, data); if (a.Length > 3 && a[3] == "bin") return BinPage(root, data); if (a.Length > 3 && a[3] == "full") return Full(root, data); if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
+            if (a.Length > 3 && a[3] == "back") return BackPage(root, data); if (a.Length > 3 && a[3] == "time") return Timeline(root, data); if (a.Length > 3 && a[3] == "bin") return BinPage(root, data); if (a.Length > 3 && a[3] == "full") return Full(root, data); if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
             var near = new DateTime(2025, 12, 25);
             Is(Media.DateOf("IMG_20230412_1.jpg", near) == new DateTime(2023, 4, 12), "date from a phone name");
             Is(Media.DateOf("image_01_24122025.jpg", near) == new DateTime(2025, 12, 24), "date written day first");
@@ -215,7 +233,7 @@ namespace Declutr
             Console.WriteLine("maximised content " + a + " to " + b + ", work area " + SystemParameters.WorkArea + ", scale " + m.M11); return 0;
         }
 
-        static void Browse(MainWindow w, string title, Func<Item, bool> which) { typeof(MainWindow).GetMethod("Browse", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, new object[] { title, which, new Action(w.Home) }); }
+        static void Browse(MainWindow w, string title, Func<Item, bool> which) { typeof(MainWindow).GetMethod("Browse", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, new object[] { title, which }); }
         static int Red(System.Windows.Media.ImageSource s) { var b = s as BitmapSource; if (b == null) return -1; var f = new FormatConvertedBitmap(b, PixelFormats.Bgra32, null, 0); var p = new byte[4]; f.CopyPixels(new Int32Rect(b.PixelWidth / 2, b.PixelHeight - 5, 1, 1), p, 4, 0); return p[2] > 200 ? 0 : p[1] > 200 ? 1 : p[0] > 200 ? 2 : 3; }
 
         /// <summary>GIFs, the grid of a folder, and what happens when a folder inside another one was swiped first.</summary>
@@ -253,7 +271,7 @@ namespace Declutr
             var big = c.First(x => x.Item.Name == "filmed 4k.mp4"); var turned = c.First(x => x.Item.Name == "turned.mov"); var quiet = c.First(x => x.Item == silent); w.Shrinker.Add(big); while (big.Step != Step.Working) Pump(10); Pump(150); big.Cancel = true; while (w.Shrinker.Going) Pump(20); Pump(200);
             Is(big.Step == Step.Idle && File.Exists(big.Item.Path) && Directory.GetFiles(root).Length == 6, "stopping leaves the original and nothing else");
             using (new FileStream(big.Item.Path, FileMode.Open, FileAccess.Read, FileShare.Read)) { w.Shrinker.Add(big); while (w.Shrinker.Going) Pump(20); Pump(200); } Is(big.Step == Step.Failed && File.Exists(big.Item.Path) && Directory.GetFiles(root).Length == 6, "an original that is in use stays, without a second copy: " + big.Note); Shot(w, "21-shrink-failed");
-            long sizes = big.Item.Size + turned.Item.Size + silent.Size; Press(w, "Try again"); Pump(100); Press(w, "Shrink all"); Pump(200); w.Yes(); Pump(900); Shot(w, "22-shrinking"); w.Home(); Pump(300); Shot(w, "23-home-shrinking"); while (w.Shrinker.Going) Pump(50); Pump(300); Press(w, "Shrink videos"); Pump(700); Shot(w, "24-shrunk");
+            long sizes = big.Item.Size + turned.Item.Size + silent.Size; for (int n = 0; !Find(w, "Try again"); n++) { if (n > 60) throw new Exception("No button: Try again"); Pump(50); } Pump(100); Press(w, "Shrink all"); Pump(200); w.Yes(); Pump(900); Shot(w, "22-shrinking"); w.Home(); Pump(300); Shot(w, "23-home-shrinking"); while (w.Shrinker.Going) Pump(50); Pump(300); Press(w, "Shrink videos"); Pump(700); Shot(w, "24-shrunk");
             foreach (var x in new[] { big, turned, quiet })
             {
                 string to = Path.Combine(root, Path.GetFileNameWithoutExtension(x.Item.Path) + " (small).mp4"); Console.WriteLine("      " + x.Item.Name + ": " + x.Step + " " + x.Note + " " + Say.Bytes(x.Item.Size) + " to " + Say.Bytes(x.Now));
