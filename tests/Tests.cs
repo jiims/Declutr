@@ -26,7 +26,7 @@ namespace Declutr
         static int Speed(string root, string data)
         {
             var t = System.Diagnostics.Stopwatch.StartNew(); var st = new Store(Path.Combine(data, "speed")); var all = ScanAll(root, st); Console.WriteLine("      scanned " + all.Count + " in " + t.ElapsedMilliseconds + " ms");
-            foreach (var i in all) st.Set(i, Status.Keep); st.Dispose(); t.Restart(); st = new Store(Path.Combine(data, "speed")); Console.WriteLine("      read back " + st.Swipes + " choices in " + t.ElapsedMilliseconds + " ms"); st.Dispose();
+            foreach (var i in all) st.Set(i, Status.Keep); st.Dispose(); t.Restart(); st = new Store(Path.Combine(data, "speed")); Console.WriteLine("      read back " + st.Since(DateTime.MinValue).Swipes + " choices in " + t.ElapsedMilliseconds + " ms"); st.Dispose();
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var w = new MainWindow(Path.Combine(data, "speedui"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Show(); w.Open(root);
             while (!w.Scan.Done || w.Items().Count() < all.Count) Pump(100);
@@ -65,11 +65,17 @@ namespace Declutr
             var t = Named(all, "turned.jpg"); st.Set(t, Status.Keep); st.Set(Named(all, "tiny.gif"), Status.Bin); st.Dispose();
             File.AppendAllText(Path.Combine(data, "core", "choices.log"), "123\tBin\t5");        // a line cut off by a crash
             st = new Store(Path.Combine(data, "core")); all = ScanAll(root, st);
-            Is(Named(all, "turned.jpg").Status == Status.Keep && Named(all, "tiny.gif").Status == Status.Bin && st.Swipes == 2 && st.Streak() == 1, "choices are remembered after a restart and a cut-off line");
+            Is(Named(all, "turned.jpg").Status == Status.Keep && Named(all, "tiny.gif").Status == Status.Bin && st.Since(DateTime.MinValue).Swipes == 2 && st.Streak() == 1, "choices are remembered after a restart and a cut-off line");
             var gif = Named(all, "tiny.gif"); File.SetLastWriteTimeUtc(gif.Path, DateTime.UtcNow.AddDays(-3));
             Is(Recycle.Send(gif) == Fate.Changed && File.Exists(gif.Path), "a file that changed after the swipe is not deleted");
             Is(Named(ScanAll(root, st), "tiny.gif").Status == Status.None, "a changed file starts fresh"); st.Dispose();
 
+            string sd = Path.Combine(data, "stats"); Directory.CreateDirectory(sd); Func<int, string, long, string, string> old = (ago, what, size, name) => DateTime.Now.AddDays(-ago).Ticks + "\t" + what + "\t" + size + "\t5000\t" + name;
+            File.WriteAllLines(Path.Combine(sd, "choices.log"), new[] { old(40, "Bin", 1000, "a"), old(40, "Gone", 1000, "a"), old(3, "Bin", 200, "b"), old(3, "None", 200, "b"), old(3, "Later", 50, "c"), old(1, "Keep", 50, "c"), old(1, "Bin", 7, "d"), old(1, "Moved", 7, "d"), old(0, "Bin", 30, "e"), old(0, "Bin", 60, "f"), old(0, "Gone", 60, "f") });
+            var ss = new Store(sd); var ever = ss.Since(DateTime.MinValue); var week = ss.Since(DateTime.Today.AddDays(-6)); int wn; long wb; ss.Waiting(out wn, out wb);
+            Is(ever.Binned == 4 && ever.Kept == 1 && ever.Later == 0 && ever.Swipes == 5, "stats leave out undone swipes and count a changed one once");
+            Is(ever.Cleared == 2 && ever.ClearedBytes == 1060 && week.Cleared == 1 && week.ClearedBytes == 60, "space cleared adds up, by period, without files only moved to a folder");
+            Is(wn == 1 && wb == 30 && ss.Streak() == 2, "what still waits in the Bin, and the days in a row"); ss.Dispose();
             var set = new Settings(Path.Combine(data, "core")); set.SetKey(Act.Keep, Key.Left);
             Is(set.Keys[Act.Keep] == Key.Left && set.Keys[Act.Bin] == Key.Right && set.Mirrored, "taking another action's key swaps them, and dragging turns round");
             Is(!set.SetKey(Act.Bin, Key.Escape), "Escape can't be taken"); set.SetKey(Act.Keep, Key.K); set.Save();
@@ -93,7 +99,7 @@ namespace Declutr
             d = Start(w, i => i.Folder.EndsWith("Clips"), "Clips"); Pump(600);
             for (int n = 0; n < 4; n++)
             {
-                Pump(2200); var v = d.Showing.Player;
+                Pump(1500); var v = d.Showing.Player;
                 Is(v != null && v.W > 0 && v.Position.TotalSeconds > 0.3, "plays " + d.Current.Name + (v == null ? "" : "  " + v.W + "x" + v.H + ", card " + (int)d.Showing.Width + "x" + (int)d.Showing.Height));
                 Shot(w, "3-video-" + d.Current.Name.Replace(' ', '-')); d.Press(Key.Right, false, false);
             }
@@ -127,6 +133,7 @@ namespace Declutr
             Is(Recycle.MoveToPile(locked, root) == Fate.Moved && File.Exists(Path.Combine(root, Scanner.PileName, "Broken", "broken.jpg")), "moving to a folder keeps the subfolder");
             w.Home(); Pump(1200); Shot(w, "11-home-dark"); Press(w, "Months"); Pump(700); Shot(w, "12-months"); w.Home(); Pump(200); Press(w, "Folders"); Pump(700); Shot(w, "13-folders");
             w.Home(); Pump(200); Press(w, "Exact copies"); Pump(1500); Shot(w, "14-copies"); w.Listen(Act.Bin); Pump(300); Shot(w, "15-settings");
+            var tot = w.Store.Since(DateTime.MinValue); w.Home(); Pump(200); Press(w, "Stats"); Pump(400); Shot(w, "16-stats"); Is(tot.Cleared == bin.Count(i => i.Status == Status.Gone) && tot.ClearedBytes == bin.Where(i => i.Status == Status.Gone).Sum(i => i.Size), "stats match what was really sent to the Recycle Bin");
             w.Close(); Pump(200); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
         }
 

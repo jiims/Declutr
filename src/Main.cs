@@ -126,7 +126,7 @@ namespace Declutr
                 foreach (var h in new[] { GridLength.Auto, new GridLength(1.35, GridUnitType.Star), new GridLength(1, GridUnitType.Star), new GridLength(1, GridUnitType.Star), GridLength.Auto }) g.RowDefinitions.Add(new RowDefinition { Height = h });
 
                 var head = new DockPanel { Margin = new Thickness(6, 0, 6, 14) };
-                var right = Look.Row(Look.Gap(Look.Quiet("Change folder", Ask), 0, 0, 10), Look.Round(Look.IGear, "Settings", ShowSettings)); right.VerticalAlignment = VerticalAlignment.Top; DockPanel.SetDock(right, Dock.Right); head.Children.Add(right);
+                var right = Look.Row(Look.Gap(Look.Quiet("Stats", ShowStats), 0, 0, 10), Look.Gap(Look.Quiet("Change folder", Ask), 0, 0, 10), Look.Round(Look.IGear, "Settings", ShowSettings)); right.VerticalAlignment = VerticalAlignment.Top; DockPanel.SetDock(right, Dock.Right); head.Children.Add(right);
                 string take = all == 0 ? (Scan.Done ? "No photos or videos found in " : "Looking in ") + Scan.Root : (Scan.Done ? "" : "Still looking. So far, ") + Say.Files(all) + (all == 1 ? " takes up " : " take up ") + Say.Bytes(allB) + " in " + Scan.Root;
                 var sub = Look.T(take, 15, Look.Soft); sub.ToolTip = Scan.Root;
                 head.Children.Add(Look.Col(Look.T(App.Name, 34, Look.Text, true), sub));
@@ -142,7 +142,7 @@ namespace Declutr
                 Plain(g, 1, "Folders", "Go through one folder", () => Groups(false));
                 Plain(g, 2, "Exact copies", "Find files you have twice", ShowCopies);
                 Tile(g, 3, 3, 1, Look.Pink, "Bin", binB, bin, ShowBin);
-                string foot = Say.Count(Store.Swipes, "swipe", "swipes") + (Store.EmptiedBytes > 0 ? "   ·   " + Say.Bytes(Store.EmptiedBytes) + " cleared out" : "") + (Store.Streak() > 1 ? "   ·   " + Store.Streak() + " days in a row" : "")
+                var ever = Store.Since(DateTime.MinValue); string foot = Say.Count(ever.Swipes, "swipe", "swipes") + (ever.ClearedBytes > 0 ? "   ·   " + Say.Bytes(ever.ClearedBytes) + " cleared" : "") + (Store.Streak() > 1 ? "   ·   " + Store.Streak() + " days in a row" : "")
                     + (Scan.Online > 0 ? "   ·   " + Say.Files(Scan.Online) + " only online, left out" : "") + (Scan.Unreadable > 0 ? "   ·   " + Say.Count(Scan.Unreadable, "place", "places") + " Windows wouldn't open" : "");
                 g.Children.Add(Look.At(Look.Gap(Look.T(foot, 13, Look.Soft), 8, 12), 4, 0, 4));
                 host.Children.Clear(); host.Children.Add(g);
@@ -338,7 +338,7 @@ namespace Declutr
                 {
                     if (stop) break; n++; int at = n; Dispatcher.BeginInvoke(new Action(() => words.Text = (toFolder ? "Moving " : "Emptying ") + at.ToString("N0") + " of " + list.Count.ToString("N0")));
                     Fate f = toFolder ? Recycle.MoveToPile(i, root) : Recycle.Send(i);
-                    if (f == Fate.Recycled || f == Fate.Moved) { ok++; bytes += i.Size; Store.Set(i, Status.Gone); }
+                    if (f == Fate.Recycled || f == Fate.Moved) { ok++; bytes += i.Size; Store.Set(i, f == Fate.Moved ? Status.Moved : Status.Gone); }
                     else if (f == Fate.Missing) { i.Missing = true; Store.Set(i, Status.None); }
                     else { bad++; i.Problem = Recycle.Explain(f); }
                 }
@@ -350,6 +350,39 @@ namespace Declutr
                 }));
             });
             t.SetApartmentState(ApartmentState.STA); t.Start();      // not a background thread: closing the window lets the current file finish
+        }
+
+        // ----- stats -----
+        void ShowStats()
+        {
+            var ever = Store.Since(DateTime.MinValue); int waitN, streak = Store.Streak(); long waitB; Store.Waiting(out waitN, out waitB);
+            var g = new Grid(); for (int n = 0; n < 4; n++) g.ColumnDefinitions.Add(new ColumnDefinition());
+            for (int n = 0; n < 3; n++) g.RowDefinitions.Add(new RowDefinition { Height = n == 0 ? new GridLength(170) : n == 1 ? new GridLength(130) : GridLength.Auto });
+            Number(g, 0, 0, 2, Look.Green, "Space cleared", Say.Bytes(ever.ClearedBytes), Say.Files(ever.Cleared) + " sent to the Windows Recycle Bin. The space is free once you empty that too.", 46);
+            Number(g, 0, 2, 2, Look.Pink, "Waiting in the Bin", Say.Bytes(waitB), Say.Files(waitN) + " in all your folders. Empty the Bin to clear them.", 46);
+            Number(g, 1, 0, 1, Look.Pink, "Binned", ever.Binned.ToString("N0"), Say.Bytes(ever.BinnedBytes), 30);
+            Number(g, 1, 1, 1, Look.Blue, "Kept", ever.Kept.ToString("N0"), "", 30);
+            Number(g, 1, 2, 1, Look.Lilac, "Saved for later", ever.Later.ToString("N0"), "", 30);
+            Number(g, 1, 3, 1, Look.Yellow, "Days in a row", streak.ToString("N0"), streak == 0 ? "Swipe one to start" : "", 30);
+            var table = new Grid { Margin = new Thickness(18, 12, 18, 12) }; string[] heads = { "", "Swiped", "Binned", "Kept", "Space cleared" };
+            foreach (string h in heads) table.ColumnDefinitions.Add(new ColumnDefinition());
+            var lines = new List<string[]> { heads }; DateTime day = DateTime.Today;
+            foreach (var p in new[] { Tuple.Create("Today", day), Tuple.Create("Last 7 days", day.AddDays(-6)), Tuple.Create("Last 30 days", day.AddDays(-29)), Tuple.Create("Since the start", DateTime.MinValue) })
+            {
+                var t = Store.Since(p.Item2); lines.Add(new[] { p.Item1, t.Swipes.ToString("N0"), t.Binned.ToString("N0"), t.Kept.ToString("N0"), Say.Bytes(t.ClearedBytes) });
+            }
+            for (int r = 0; r < lines.Count; r++)
+            {
+                table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                for (int c = 0; c < heads.Length; c++) table.Children.Add(Look.At(Look.Gap(Look.T(lines[r][c], 15, r == 0 ? Look.Soft : Look.Text, r > 0 && c > 0), 0, 7, 8, 7), r, c));
+            }
+            g.Children.Add(Look.At(new Border { Background = Look.Panel, CornerRadius = new CornerRadius(24), Margin = new Thickness(6), Child = table }, 2, 0, 4));
+            Turn(Frame("Stats", "Every folder you've opened, counted on this PC only. Undone swipes don't count.", new ScrollViewer { Content = g, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }), null);
+        }
+        static void Number(Grid g, int row, int col, int span, Brush back, string title, string big, string sub, double size)
+        {
+            var c = Look.Col(Look.T(title, 16, Look.Ink, true), Look.T(big, size, Look.Ink, true)); if (sub != "") c.Children.Add(Look.Wrap(Look.T(sub, 14, Look.InkSoft))); c.VerticalAlignment = VerticalAlignment.Center;
+            g.Children.Add(Look.At(new Border { Background = back, CornerRadius = new CornerRadius(24), Padding = new Thickness(22, 10, 18, 10), Margin = new Thickness(6), Child = c }, row, col, span));
         }
 
         // ----- settings -----

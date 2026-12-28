@@ -17,6 +17,7 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 - Exact copies: finds files that are the same byte for byte, and always leaves one
 - Saved for later, undo for every swipe, and choices that are remembered when you come back
 - Videos play right on the card
+- Stats: how many files you binned and kept, and how much space you cleared
 - Light and dark
 
 | Key | Does | |

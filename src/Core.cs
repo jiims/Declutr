@@ -12,7 +12,7 @@ using System.Windows.Input;
 
 namespace Declutr
 {
-    enum Status { None, Keep, Bin, Later, Gone }
+    enum Status { None, Keep, Bin, Later, Gone, Moved }     // Moved is only written to the log: gone from its folder, but no space saved
 
     class Item
     {
@@ -98,18 +98,29 @@ namespace Declutr
         public static string Time(TimeSpan t) { return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss"); }
     }
 
+    /// <summary>What happened on one day, or on several added up.</summary>
+    class Tally
+    {
+        public int Binned, Kept, Later, Cleared; public long BinnedBytes, ClearedBytes;
+        public int Swipes { get { return Binned + Kept + Later; } }
+        public void Count(Status s, long size, int by)
+        {
+            if (s == Status.Bin) { Binned += by; BinnedBytes += by * size; } else if (s == Status.Keep) Kept += by; else if (s == Status.Later) Later += by;
+            else if (s == Status.Gone) { Cleared += by; ClearedBytes += by * size; }
+        }
+        public void Add(Tally t) { Binned += t.Binned; Kept += t.Kept; Later += t.Later; Cleared += t.Cleared; BinnedBytes += t.BinnedBytes; ClearedBytes += t.ClearedBytes; }
+    }
+
     /// <summary>Remembers every choice. One line is added per swipe, so a crash or power cut loses nothing.</summary>
     class Store : IDisposable
     {
-        class Row { public Status S; public long Size; public DateTime Written; }
+        class Row { public Status S; public long Size; public DateTime Written, Day; }
         readonly Dictionary<string, Row> rows = new Dictionary<string, Row>(StringComparer.OrdinalIgnoreCase);
         readonly Dictionary<string, string> hashes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-        readonly HashSet<DateTime> days = new HashSet<DateTime>();
+        readonly Dictionary<DateTime, Tally> days = new Dictionary<DateTime, Tally>();
         readonly StreamWriter log, hashLog;
         readonly object gate = new object();
         public readonly string Dir;
-        public int Swipes { get; private set; }
-        public long EmptiedBytes { get; private set; }
 
         public Store(string dir)
         {
@@ -151,10 +162,21 @@ namespace Declutr
 
         void Take(string path, Status s, long size, DateTime written, DateTime when)
         {
-            if (s == Status.Gone) { EmptiedBytes += size; rows.Remove(path); return; }
-            if (s == Status.None) { rows.Remove(path); if (Swipes > 0) Swipes--; return; }
-            Swipes++; days.Add(when.Date);
-            rows[path] = new Row { S = s, Size = size, Written = written };
+            if (s == Status.Gone || s == Status.Moved) { On(when).Count(s, size, 1); rows.Remove(path); return; }
+            // A swipe that is undone or changed no longer counts. One made about an earlier file with this name does.
+            Row was; if (rows.TryGetValue(path, out was) && was.Size == size && Same(was.Written, written)) On(was.Day).Count(was.S, was.Size, -1);
+            if (s == Status.None) { rows.Remove(path); return; }
+            On(when).Count(s, size, 1);
+            rows[path] = new Row { S = s, Size = size, Written = written, Day = when.Date };
+        }
+        Tally On(DateTime d) { Tally t; if (!days.TryGetValue(d.Date, out t)) days[d.Date] = t = new Tally(); return t; }
+
+        /// <summary>Everything since that day, that day included.</summary>
+        public Tally Since(DateTime day) { lock (gate) { var sum = new Tally(); foreach (var d in days) if (d.Key >= day.Date) sum.Add(d.Value); return sum; } }
+        /// <summary>What waits in the Bin, in every folder that was ever opened.</summary>
+        public void Waiting(out int n, out long bytes)
+        {
+            lock (gate) { n = 0; bytes = 0; foreach (var r in rows.Values) if (r.S == Status.Bin) { n++; bytes += r.Size; } }
         }
 
         /// <summary>A choice only counts for the file it was made about: a changed or replaced file starts fresh.</summary>
@@ -175,16 +197,19 @@ namespace Declutr
                 DateTime now = DateTime.Now;
                 log.WriteLine(now.Ticks + "\t" + s + "\t" + i.Size + "\t" + i.Written.Ticks + "\t" + i.Path);
                 Take(i.Path, s, i.Size, i.Written, now);
-                i.Status = s;
+                i.Status = s == Status.Moved ? Status.Gone : s;
             }
         }
 
         public int Streak()
         {
-            DateTime d = DateTime.Today; int n = 0;
-            if (!days.Contains(d)) d = d.AddDays(-1);
-            while (days.Contains(d)) { n++; d = d.AddDays(-1); }
-            return n;
+            lock (gate)
+            {
+                Tally t; DateTime d = DateTime.Today; int n = 0;
+                if (!days.TryGetValue(d, out t) || t.Swipes == 0) d = d.AddDays(-1);
+                while (days.TryGetValue(d, out t) && t.Swipes > 0) { n++; d = d.AddDays(-1); }
+                return n;
+            }
         }
 
         public string Hash(Item i)
