@@ -127,16 +127,19 @@ namespace Declutr
     class PlayerBar : Grid
     {
         readonly Func<Video> player; readonly TextBlock clock = Look.Gap(Look.T("", 13, Look.Soft), 12, 0, 12); readonly DispatcherTimer tick = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
-        public readonly Line Seek = new Line { Maximum = 1 }; public readonly Sound Sound;
-        public PlayerBar(Settings set, Func<Video> player)
+        public readonly Line Seek = new Line { Maximum = 1 }; public readonly Sound Sound; readonly Button trim;
+        public PlayerBar(Settings set, Func<Video> player, Action cut)
         {
             this.player = player; MaxWidth = 720; Height = 30; Sound = new Sound(set, player); clock.VerticalAlignment = VerticalAlignment.Center; System.Windows.Automation.AutomationProperties.SetName(Seek, "Place in the video");
             ColumnDefinitions.Add(new ColumnDefinition()); ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             Children.Add(Seek); Children.Add(Look.At(clock, 0, 1)); Children.Add(Look.At(Sound, 0, 2));
+            trim = Look.Gap(Look.Btn(Look.T("Trim", 13, Look.Text, true), Look.Panel, cut, 14, new Thickness(12, 3, 12, 3), false), 12); trim.VerticalAlignment = VerticalAlignment.Center; ToolTipService.SetShowOnDisabled(trim, true); ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); Children.Add(Look.At(trim, 0, 3));
             // Stops just short of the end, where the video would start again.
             Seek.Moved = () => { var p = player(); if (p == null || p.W == 0) return; double all = p.Length.TotalSeconds; p.Position = TimeSpan.FromSeconds(Math.Max(0, Math.Min(all - 0.3, all * Seek.Value))); Tick(); };
             tick.Tick += (s, e) => Tick(); Loaded += (s, e) => tick.Start(); Unloaded += (s, e) => tick.Stop();
         }
+        /// <summary>Only some kinds of video can be trimmed, and not while they are being shrunk.</summary>
+        public void For(Item i, bool busy) { bool kind = i != null && Cutter.Kind(i); trim.IsEnabled = kind && !busy; trim.ToolTip = busy ? "It is being shrunk" : kind ? "Keep only a part of this video" : "Only MP4 and MOV videos can be trimmed"; }
         public void Tick()
         {
             var p = player(); if (p == null || p.W == 0) { if (!Seek.Held) Seek.Value = 0; clock.Text = ""; return; }
@@ -206,7 +209,7 @@ namespace Declutr
             Children.Add(Look.At(Look.Gap(Look.Col(name, facts), 40, 2, 40, 6), 2));
 
             // video controls
-            Bar = Look.Gap(new PlayerBar(app.Settings, () => now == null ? null : now.Player) { Visibility = Visibility.Hidden }, 40, 0, 40, 4); Children.Add(Look.At(Bar, 3));
+            Bar = Look.Gap(new PlayerBar(app.Settings, () => now == null ? null : now.Player, Trim) { Visibility = Visibility.Hidden }, 40, 0, 40, 4); Children.Add(Look.At(Bar, 3));
 
             // the choices
             undo = Choice("Undo", Look.IUndo, Look.Panel, Look.Text, Act.Undo, Undo);
@@ -287,7 +290,14 @@ namespace Declutr
             place.Text = i == null ? "" : (pos + 1).ToString("N0") + " of " + queue.Count.ToString("N0") + (app.Scan.Done ? "" : ", still looking for more");
             name.Text = i == null ? "" : i.Name; name.ToolTip = i == null ? null : i.Path;
             facts.Text = i == null ? "" : Say.Bytes(i.Size) + "   ·   " + i.Taken.ToString("d MMM yyyy") + "   ·   " + app.Short(i.Folder);
-            Bar.Visibility = now != null && now.Player != null ? Visibility.Visible : Visibility.Hidden;
+            Bar.Visibility = now != null && now.Player != null ? Visibility.Visible : Visibility.Hidden; Bar.For(i, i != null && app.Shrinking(i));
+        }
+
+        /// <summary>Opens the trim page for this video, and goes on here afterwards.</summary>
+        public void Trim()
+        {
+            var i = Current; if (i == null || now == null || now.Player == null || returning || !Cutter.Kind(i) || app.Shrinking(i)) return; now.Close(); Words();
+            app.ShowTrim(i, (made, replaced) => { if (!IsLoaded || Current != i) return; if (made == null) StartVideo(); else if (replaced) { queue[pos] = made; Discard(now); now = null; Show(null); } else { Refill(true); StartVideo(); } });
         }
 
         void Finished()

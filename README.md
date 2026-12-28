@@ -21,6 +21,7 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 - Move: one key sends a file to a folder you choose, and undo brings it back
 - Saved for later, undo for every swipe, and choices that are remembered when you come back
 - Videos and GIFs play right on the card, with a timeline and a volume slider that remembers its level
+- Trim MP4 and MOV videos without losing quality, as a new clip or in the original's place (the original then goes to the Windows Recycle Bin)
 - One Bin for every folder you open. You can empty all of it, or only the open folder's part
 - Stats: charts and numbers for what you binned, kept and cleared, by day, month, time of day, kind and folder, and a CSV file for a spreadsheet
 - Light, dark or the same as Windows

@@ -1,0 +1,17 @@
+// What changed in each version, for the update log in the settings. Newest first.
+namespace Declutr
+{
+    static class Log
+    {
+        public static readonly string[][] All =
+        {
+            new[] { "0.7", "Trim videos: pick a start and an end, then save a new clip or replace the original. The quality stays the same.", "One Bin for every folder: what you binned stays there when you open another folder.", "The video timeline goes where you click or drag, and is also under videos you open large.", "Back goes to the page you came from, at the same place in the list.", "Videos that won't play say why.", "This update log." },
+            new[] { "0.6", "A volume slider that remembers its level." },
+            new[] { "0.5", "See everything in a folder as a grid, with a slider for the size.", "GIFs move by themselves.", "The start page counts only what is left to swipe.", "A full Bin no longer slows the app down." },
+            new[] { "0.4", "All colour choices side by side.", "A button to search for updates." },
+            new[] { "0.3", "Shrink big videos.", "Find photos that look nearly the same.", "A key that moves a file to a folder of your choice.", "A full stats report.", "The version number at the top and in the settings." },
+            new[] { "0.2", "Updates by itself from GitHub.", "Stats: files binned and kept, and space cleared.", "Sound is on when you start, with a clearer sound button." },
+            new[] { "0.1", "The first version: swipe through any folder of photos and videos, and bin or keep each one." },
+        };
+    }
+}

@@ -101,6 +101,9 @@ namespace Declutr
         static IRandomAccessStream Open(StorageFile f, bool write) { return Wait(f.OpenAsync(write ? FileAccessMode.ReadWrite : FileAccessMode.Read, StorageOpenOptions.AllowOnlyReaders)); }
         static MediaEncodingProfile Profile(StorageFile f) { using (var s = Open(f, false)) return Wait(MediaEncodingProfile.CreateFromStreamAsync(s)); }
 
+        public static bool Opens(string path) { return Profile(Wait(StorageFile.GetFileFromPathAsync(path))).Video != null; }
+        public bool Has(Item i) { lock (Clips) return Clips.Any(c => c.Item == i && (c.Step == Step.Waiting || c.Step == Step.Working)); }
+
         /// <summary>Nothing if the video would lose something: HDR colours, a second sound track or picture, or a 360 degree view.</summary>
         public static Clip Probe(Item i)
         {

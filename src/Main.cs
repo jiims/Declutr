@@ -478,8 +478,19 @@ namespace Declutr
         void ShowSettings(bool stay)
         {
             double at = stay && SettingsView != null ? SettingsView.VerticalOffset : 0;
-            settingsBody = new StackPanel();
-            Turn(Frame("Settings", "Your photos and videos never leave this PC.", SettingsView = new ScrollViewer { Content = settingsBody, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }, new Border { Background = Look.Yellow, CornerRadius = new CornerRadius(18), Padding = new Thickness(16, 8, 16, 8), Child = Look.T("Version " + App.Version, 15, Look.Ink, true) }), null); ShowSettingsBody(); SettingsView.ScrollToVerticalOffset(at);
+            settingsBody = new StackPanel(); if (stay) here = null;      // drawn again in the new colours, so it isn't a page to go back to
+            Turn(Frame("Settings", "Your photos and videos never leave this PC.", SettingsView = new ScrollViewer { Content = settingsBody, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }, new Border { Background = Look.Yellow, CornerRadius = new CornerRadius(18), Padding = new Thickness(16, 8, 16, 8), Child = Look.T("Version " + App.Version, 15, Look.Ink, true) }), null, ShowSettingsBody); ShowSettingsBody(); SettingsView.ScrollToVerticalOffset(at);
+        }
+        void ShowLog()
+        {
+            var all = new StackPanel();
+            foreach (var v in Log.All)
+            {
+                var c = Look.Col(Look.T("Version " + v[0] + (v[0] == App.Version ? ", the one you have" : ""), 18, Look.Text, true));
+                foreach (string s in v.Skip(1)) { var d = new DockPanel { Margin = new Thickness(0, 6, 0, 0) }; var dot = Look.T("•", 15, Look.Soft); dot.Width = 18; DockPanel.SetDock(dot, Dock.Left); d.Children.Add(dot); d.Children.Add(Look.Wrap(Look.T(s, 15, Look.Text))); c.Children.Add(d); }
+                all.Children.Add(new Border { Background = Look.Panel, CornerRadius = new CornerRadius(20), Padding = new Thickness(20, 14, 20, 16), Margin = new Thickness(0, 0, 8, 10), Child = c });
+            }
+            Turn(Frame("Update log", "What changed in each version, newest first.", new ScrollViewer { Content = all, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Focusable = false }), null);
         }
         void ShowSettingsBody()
         {
@@ -487,6 +498,7 @@ namespace Declutr
             settingsBody.Children.Add(Look.Gap(Look.T("Updates", 18, Look.Text, true), 4, 0, 0, 8)); string ready = Updater == null ? null : Updater.NewVersion;
             Line(searching ? "Asking GitHub…" : ready != null ? "Version " + ready + " is ready." : found ?? "You have version " + App.Version + ".", ready != null ? Look.Btn(Look.T("Restart to update", 14, Look.Ink, true), Look.Yellow, () => { Restart = true; Close(); }) : Look.Btn(Look.T(searching ? "Searching…" : "Search for updates", 14, Look.OnStrong, true), Look.Strong, Search));
             Line("Update by itself (asks GitHub when the app opens)", Switch(Settings.Updates, v => Settings.Updates = v));
+            Line("What changed in each version", Look.Quiet("Update log", ShowLog));
             settingsBody.Children.Add(Look.Gap(Look.T("Keys", 18, Look.Text, true), 4, 20, 0, 8));
             foreach (var n0 in names)
             {

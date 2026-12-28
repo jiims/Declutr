@@ -84,7 +84,7 @@ namespace Declutr
             int n = g.IndexOf(at); Card card = null; bool playing = Settings.AutoPlay; Action show = null, words = null; var line = Look.T("", 14, Look.Soft); line.HorizontalAlignment = HorizontalAlignment.Center; var row = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
             var stage = new Grid { Background = Brushes.Transparent }; Action done = () => { if (card != null) card.Close(); LargeKey = null; CloseAsk(); then(g[n]); };
             Func<string, Brush, Brush, Action, Button> button = (s, back, ink, go) => Look.Btn(Look.T(s, 14, ink, true), back, go, 20, null, false);
-            var bar = LargeBar = Look.Gap(new PlayerBar(Settings, () => card == null ? null : card.Player), 40, 8, 40);
+            var bar = LargeBar = Look.Gap(new PlayerBar(Settings, () => card == null ? null : card.Player, () => { if (card == null || card.Player == null) return; var i = g[n]; card.Close(); ShowTrim(i, (made, replaced) => { if (replaced) g[n] = made; ShowLarge(g, g[n], then, browsing); }); }), 40, 8, 40);
             var box = new Grid { Background = Look.Back }; box.RowDefinitions.Add(new RowDefinition()); box.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); box.Children.Add(Look.Gap(stage, 24, 20, 24, 8)); box.Children.Add(Look.At(Look.Gap(Look.Col(line, bar, Look.Gap(row, 0, 10)), 0, 0, 0, 20), 1));
             stage.SizeChanged += (s, e) => { if (card != null) card.Fit(e.NewSize); }; stage.MouseLeftButtonUp += (s, e) => { if (card != null && card.Moves) LargeKey(Key.Space); }; box.Unloaded += (s, e) => { if (card != null) card.Close(); };
             words = () =>
@@ -101,7 +101,7 @@ namespace Declutr
             };
             show = () =>
             {
-                if (card != null) { card.Close(); stage.Children.Clear(); } bool on = true; var c = card = new Card(g[n], Pics, () => on); c.Unloaded += (s, e) => on = false; c.Fit(new Size(stage.ActualWidth, stage.ActualHeight)); stage.Children.Add(c); words(); bar.Visibility = g[n].Video && !g[n].Missing ? Visibility.Visible : Visibility.Collapsed;
+                if (card != null) { card.Close(); stage.Children.Clear(); } bool on = true; var c = card = new Card(g[n], Pics, () => on); c.Unloaded += (s, e) => on = false; c.Fit(new Size(stage.ActualWidth, stage.ActualHeight)); stage.Children.Add(c); words(); bar.Visibility = g[n].Video && !g[n].Missing ? Visibility.Visible : Visibility.Collapsed; bar.For(g[n], Shrinking(g[n]));
                 if (c.Moves && !g[n].Missing) { playing = Settings.AutoPlay; c.Play(Settings, playing); }
             };
             over.Children.Clear(); over.Tag = "large"; page.IsEnabled = false; over.Children.Add(box); over.UpdateLayout();
@@ -115,6 +115,7 @@ namespace Declutr
         }
 
         // ----- shrinking videos -----
+        public bool Shrinking(Item i) { return Shrinker != null && Shrinker.Has(i); }
         void ShowShrink()
         {
             if (Shrinker == null)
