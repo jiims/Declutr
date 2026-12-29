@@ -14,6 +14,8 @@ public struct Roots: Equatable {
     @discardableResult public mutating func add(_ path: String) -> Bool {
         let p = Disk.isFolder(path) ? Disk.real(path) : path
         if chosen.contains(where: { $0 == p || Disk.isFolder(p) && Disk.same($0, p) }) { return false }
+        // A folder inside another one is looked through with that one already.
+        if Disk.isFolder(p) { if chosen.contains(where: { Disk.inside(p, $0) }) { return false }; chosen.removeAll { Disk.inside($0, p) } }
         chosen.append(p); return true
     }
     public mutating func remove(_ path: String) { chosen.removeAll { $0 == path } }

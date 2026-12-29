@@ -15,5 +15,6 @@ try FileManager.default.createDirectory(atPath: p("Copies"), withIntermediateDir
 Dummy.write(Dummy.scene(77), p("Fake.photoslibrary/originals/never shown.jpg"))
 try await Dummy.video(p("Clips/wide clip.mp4")); try await Dummy.video(p("Clips/hevc clip.mov"), codec: .hevc); try await Dummy.video(p("Clips/phone turned.mov"), turned: true); try await Dummy.video(p("Clips/no sound.mp4"), seconds: 3, sound: false)
 try await Dummy.video(p("Clips/big noisy.mp4"), w: 1920, h: 1080, seconds: 12, rate: 60_000_000, noise: true)
+let shot = Dummy.scene(31, 1800, 1200); Dummy.write(shot, p("Went wrong/fine.jpg")); Dummy.write(Dummy.blur(Dummy.scene(32, 1800, 1200), 6), p("Went wrong/soft.jpg")); Dummy.write(Dummy.shake(Dummy.scene(33, 1800, 1200), 12), p("Went wrong/shaken.jpg")); Dummy.write(Dummy.light(Dummy.scene(34, 1800, 1200), 0.07), p("Went wrong/black.jpg")); Dummy.write(Dummy.night(35), p("Went wrong/night.jpg")); Dummy.write(Dummy.portrait(36), p("Went wrong/portrait.jpg"))
 try Dummy.papers(p("Papers"))
 print("made", root)

@@ -62,6 +62,6 @@ import SwiftUI
     var free: Bool { model.large == nil && model.ask == nil && model.busyText == nil }
     @objc func settings() { if free { if case .settings = model.page.what { return }; model.go(.settings) } }
     @objc func openFolders() { if free { model.chooseFolder() } }
-    @objc func addFolder() { if free, let f = model.pick("Choose one or more folders to add", many: true) { model.addFolders(f) } }
+    @objc func addFolder() { if free { model.addFolder() } }
     @objc func undoSwipe() { if free { model.deck?.undo() } }
 }

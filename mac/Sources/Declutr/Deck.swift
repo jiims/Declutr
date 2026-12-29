@@ -122,7 +122,8 @@ import SwiftUI
 
     // ----- video -----
     private func startVideo() { if !away, let c = now, c.moves, !c.started { c.play(!paused) } }
-    func togglePlay() { guard let c = now, c.moves else { return }; paused.toggle(); if c.started { c.pause(paused) } else { startVideo() } }
+    /// A click or Space: plays or pauses, or opens a document large to read.
+    func togglePlay() { if let c = now, c.paper != nil, !returning { app.large = Large(app, [c.item], at: c.item, browsing: true, reading: true) { _ in }; return }; guard let c = now, c.moves else { return }; paused.toggle(); if c.started { c.pause(paused) } else { startVideo() } }
     func openOutside(folder: Bool) {
         guard let i = current else { return }; if now?.started == true { paused = true; now?.pause(true) }
         app.open(i, inFinder: folder)

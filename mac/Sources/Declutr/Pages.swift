@@ -42,6 +42,9 @@ struct PageView: View {
         case .bin: BinView(app: app)
         case .settings: SettingsView(app: app)
         case .log: LogView(app: app)
+        case .welcome(let w): WelcomeView(w: w)
+        case .finds(let f): FindsView(f: f)
+        case .stats: StatsView(app: app)
         default: EmptyView()
         }
     }
@@ -51,6 +54,7 @@ struct PageView: View {
 struct Frame<A: View, B: View>: View {
     let app: AppModel, title: String, sub: String; var wide = false; @ViewBuilder let actions: () -> A; @ViewBuilder let content: () -> B
     var body: some View {
+        let _ = app.tick      // or SwiftUI may think nothing changed and skip it
         VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 10) {
                 RoundButton(icon: .back, says: "Back (Esc)", go: app.back)
@@ -107,7 +111,7 @@ struct HomeView: View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 10) {
                 VStack(alignment: .leading, spacing: 0) { T(About.name, 34, bold: true); T(take, 15, Look.soft).help(app.roots.chosen.joined(separator: "\n")) }
-                Spacer(minLength: 10); if showsStats { Quiet("Stats") { app.go(.stats) } }; Quiet("Change folders") { app.go(.places) }; RoundButton(icon: .gear, says: "Settings") { app.go(.settings) }
+                Spacer(minLength: 10); if showsStats { Quiet("Stats") { app.go(.stats) } }; Quiet("Add folder", go: app.addFolder); Quiet(app.roots.chosen.count > 1 ? "Your folders" : "Change folder") { app.go(.places) }; RoundButton(icon: .gear, says: "Settings") { app.go(.settings) }
             }.padding(EdgeInsets(top: 0, leading: 6, bottom: 14, trailing: 6))
             if !app.roots.unavailable.isEmpty { W(app.roots.unavailable.map { "\"" + ($0 as NSString).lastPathComponent + "\"" }.joined(separator: ", ") + (app.roots.unavailable.count == 1 ? " isn't there right now. If it is on another disk, connect that. Your choices in it are kept." : " aren't there right now. If they are on another disk, connect that. Your choices in them are kept."), 14, Look.ink).padding(.horizontal, 18).padding(.vertical, 9).background(Look.peach, in: RoundedRectangle(cornerRadius: 16)).padding(EdgeInsets(top: 0, leading: 6, bottom: 8, trailing: 6)) }
             GeometryReader { g in
@@ -121,8 +125,8 @@ struct HomeView: View {
                     }.frame(height: h)
                     HStack(spacing: 0) {
                         plain("Months", "See or swipe one month") { app.go(.groups(months: true)) }; plain("Folders", "See or swipe one folder") { app.go(.groups(months: false)) }
-                        if showsChecks { plain("Exact copies", "Find files you have twice") { app.go(.copies) }; plain("Similar photos", "Keep the best of a few") { app.go(.similar) } }
-                        if showsBad { plain("Blurry and dark", "Clear out photos that went wrong") { app.go(.bad) } }
+                        if showsChecks { plain("Exact copies", "Find files you have twice") { app.go(.finds(Finds(app, .copies))) }; plain("Similar photos", "Keep the best of a few") { app.go(.finds(Finds(app, .similar))) } }
+                        if showsBad { plain("Blurry and dark", "Clear out photos that went wrong") { app.go(.finds(Finds(app, .bad))) } }
                         if showsShrink { plain("Shrink videos", app.isShrinkBusy ? "Working on it now" : "Make big ones smaller") { app.go(.shrink) } }
                     }.frame(height: h)
                 }
@@ -131,7 +135,7 @@ struct HomeView: View {
                 + (app.scan.online > 0 ? Say.dot + Say.files(app.scan.online) + " only in iCloud, left out" : "") + (app.scan.onlineFolders > 0 ? Say.dot + Say.count(app.scan.onlineFolders, "folder", "folders") + " only in iCloud, left out" : "") + (app.scan.unreadable > 0 ? Say.dot + Say.count(app.scan.unreadable, "place", "places") + " your Mac wouldn't open" : ""), 13, Look.soft).padding(EdgeInsets(top: 12, leading: 8, bottom: 0, trailing: 0))
         }.frame(maxWidth: 1160).padding(EdgeInsets(top: 24, leading: 28, bottom: 18, trailing: 28)).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    var showsStats: Bool { false }; var showsChecks: Bool { false }; var showsBad: Bool { false }; var showsShrink: Bool { false }
+    var showsStats: Bool { true }; var showsChecks: Bool { true }; var showsBad: Bool { true }; var showsShrink: Bool { false }
     var place: String { let c = app.roots.chosen; return c.count == 1 ? c[0] : "\(c.count) folders" }
     func biggest(_ n: Int) -> [Item] {
         var t: [Item] = []      // sorting everything for the first twenty would take too long in a big folder
@@ -162,13 +166,13 @@ struct PlacesView: View {
     let app: AppModel
     var body: some View {
         let _ = app.tick; let chosen = app.roots.chosen, all = app.snap.filter { $0.status != .gone && !$0.missing }
-        Frame(app: app, title: "Your folders", sub: "Every page works across all of them. A file is never counted twice, also when one folder is inside another.") { Quiet("Open other folders", go: app.chooseFolder); Bold("Add a folder") { if let f = app.pick("Choose one or more folders to add", many: true) { app.addFolders(f) } } } content: {
+        Frame(app: app, title: "Your folders", sub: "Every page works across all of them. A folder inside one of these is already part of it.") { Quiet("Open other folders", go: app.chooseFolder); Bold("Add folder", go: app.addFolder) } content: {
             Rows { ForEach(chosen, id: \.self) { f in
-                let there = Disk.isFolder(f), mine = there ? all.filter { Disk.inside($0.path, f) } : [], out = chosen.first { $0 != f && Disk.inside(f, $0) && there }
+                let there = Disk.isFolder(f), mine = there ? all.filter { Disk.inside($0.path, f) } : []
                 Strip { Pic(app: app, item: mine.first { $0.kind != .document } ?? mine.first, w: 64, h: 64, r: 12) } middle: {
                     VStack(alignment: .leading, spacing: 0) {
                         T((f as NSString).lastPathComponent, 16, bold: true); T(f, 13, Look.soft)
-                        if !there { W("Not there right now. If it is on another disk, connect that. Your choices in it are kept.", 14, bold: true) } else { T(Say.files(mine.count, mine.reduce(0) { $0 + $1.size }) + (app.scan.done ? "" : ", still looking") + (out.map { ". It is inside \"" + ($0 as NSString).lastPathComponent + "\", so its files are counted there" } ?? ""), 14, Look.soft) }
+                        if !there { W("Not there right now. If it is on another disk, connect that. Your choices in it are kept.", 14, bold: true) } else { T(Say.files(mine.count, mine.reduce(0) { $0 + $1.size }) + (app.scan.done ? "" : ", still looking"), 14, Look.soft) }
                     }
                 } right: { Btn("Remove", Look.back) { app.removeFolder(f) }.help("Only takes it off this list. Your files stay where they are.") }
             } }
@@ -236,7 +240,7 @@ struct SettingsView: View {
     func head(_ s: String) -> some View { T(s, 18, bold: true).padding(EdgeInsets(top: 16, leading: 4, bottom: 2, trailing: 0)) }
     func line<V: View>(_ s: String, @ViewBuilder _ what: () -> V) -> some View { HStack { T(s, 15).help(s); Spacer(minLength: 10); what() }.padding(EdgeInsets(top: 7, leading: 18, bottom: 7, trailing: 8)).background(Look.panel, in: RoundedRectangle(cornerRadius: 18)) }
     func flip(_ on: Bool, _ set: @escaping (Bool) -> Void) -> some View { Btn(on ? "On" : "Off", on ? Look.green : Look.back, on ? Look.ink : Look.text) { set(!on); app.settings.save(); app.touch() } }
-    static let words: [(Act, String)] = [(.bin, "Bin"), (.keep, "Keep"), (.later, "Save for later"), (.undo, "Undo (⌘Z always works too)"), (.play, "Play or pause a video or GIF"), (.mute, "Sound on or off"), (.open, "Open in another app"), (.show, "Show in Finder"), (.move, "Move to your folder (with Shift: choose another folder first)")]
+    static let words: [(Act, String)] = [(.bin, "Bin"), (.keep, "Keep"), (.later, "Save for later"), (.undo, "Undo (⌘Z always works too)"), (.play, "Play or pause a video or GIF, or read a document large"), (.mute, "Sound on or off"), (.open, "Open in another app"), (.show, "Show in Finder"), (.move, "Move to your folder (with Shift: choose another folder first)")]
     var body: some View {
         let _ = app.tick; let s = app.settings
         Frame(app: app, title: "Settings", sub: "Your files never leave this Mac.") { T("Version " + About.version, 15, Look.ink, bold: true).padding(.horizontal, 16).padding(.vertical, 8).background(Look.yellow, in: RoundedRectangle(cornerRadius: 18)) } content: {
@@ -244,6 +248,7 @@ struct SettingsView: View {
                 T("Updates", 18, bold: true).padding(EdgeInsets(top: 0, leading: 4, bottom: 2, trailing: 0))
                 line("You have version " + About.version + ". Declutr never goes online by itself.") { Btn("Look for updates on GitHub", Look.strong, Look.onStrong) { NSWorkspace.shared.open(About.releases) }.help("Opens the downloads page in your browser") }
                 line("What changed in each version") { Btn("Update log", Look.back) { app.go(.log) } }
+                line("How it works, in three steps") { Btn("Open the welcome", Look.back) { app.go(.welcome(Welcome(app))) } }
                 head("Keys")
                 ForEach(Self.words, id: \.0) { a, w in let now = app.listening == a; line(w) { Btn(now ? "Press a key" : app.keyName(a), now ? Look.yellow : Look.strong, now ? Look.ink : Look.onStrong, radius: 16, h: 16, v: 7) { app.listening = a } } }
                 Quiet("Use the original keys") { s.keys = Settings.defaults; s.save(); app.listening = nil; app.touch() }.padding(.top, 4)

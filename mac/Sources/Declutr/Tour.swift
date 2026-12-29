@@ -42,7 +42,7 @@ import SwiftUI
     static func run() async {
         check(await until(20) { app.scan.done && app.snap.count > 0 }, "scan done: \(app.snap.count) files"); check(Look.haveLetters, "Host Grotesk loaded")
         check(!app.snap.contains { $0.path.contains(".photoslibrary") }, "photo library skipped")
-        let parts: [(String, () async -> Void)] = [("swiping", swiping), ("lists", lists), ("papers", papers)], only = ProcessInfo.processInfo.environment["DECLUTR_PART"]
+        let parts: [(String, () async -> Void)] = [("swiping", swiping), ("lists", lists), ("papers", papers), ("finds", finds), ("stats", stats), ("welcome", welcome)], only = ProcessInfo.processInfo.environment["DECLUTR_PART"]
         await rest(1); await shot("01 start"); for p in parts where only == nil || only == p.0 { await p.1() }
     }
 
@@ -82,7 +82,7 @@ import SwiftUI
     static func papers() async {
         func state() -> [String] { app.snap.filter(\.document).map { "\($0.name) \(Disk.facts($0.path)!.size) \(Disk.facts($0.path)!.written.timeIntervalSince1970)" }.sorted() }
         let dir = app.snap.first { $0.document }.map(\.folder) ?? "", was = state(), files = (try? FileManager.default.contentsOfDirectory(atPath: dir))?.sorted() ?? []; check(!app.snap.contains { $0.name.hasPrefix("~$") }, "~$ files are skipped")
-        app.home(); app.swipe("Documents") { $0.document }; let deck = app.deck!; let mid = CGPoint(x: d.window.contentView!.bounds.midX, y: d.window.contentView!.bounds.midY + 60)
+        app.home(); app.swipe("Documents") { $0.document }; let deck = app.deck!; key(49); await rest(1.6); check(app.large != nil, "Space opens a document large"); key(121); await rest(0.5); await shot("19 reading large"); key(49); await rest(0.3); check(app.large == nil, "Space closes it"); let mid = CGPoint(x: d.window.contentView!.bounds.midX, y: d.window.contentView!.bounds.midY + 60)
         var seen = 0; while seen < 12, let i = deck.current, let p = deck.now?.paper { seen += 1
             let t = Date(); _ = await until(30) { if case .looking = p.state { return false }; return true }; let took = Date().timeIntervalSince(t)
             switch p.state {
@@ -99,6 +99,26 @@ import SwiftUI
         check(state() == was, "size and date of every document unchanged"); check(((try? FileManager.default.contentsOfDirectory(atPath: dir))?.sorted() ?? []) == files, "nothing new beside them")
         // Quick swiping past documents that are still opening.
         for i in app.snap where i.document { app.set(i, .none) }; app.swipe("Fast") { $0.document }; let t = Date(); var slow = 0.0; while app.deck?.current != nil { let a = Date(); key(124); slow = max(slow, Date().timeIntervalSince(a)); await rest(0.02) }; check(slow < 0.15, String(format: "swiping doesn't wait for previews: slowest key %.0f ms, all in %.1f s", slow * 1000, Date().timeIntervalSince(t))); app.home()
+    }
+
+    static func finds() async {
+        check(await until(40) { app.similar?.done == true }, "both checks finish by themselves"); app.home(); app.go(.finds(Finds(app, .copies))); let c = app.page.finds!
+        check(c.groups.map(\.count) == [3, 2], "3 copies of one photo, and 2 broken files that are the same"); await shot("30 copies"); c.binAllCopies(); await shot("31 copies question"); key(36); await rest(0.3); check(app.binned().n == 3 && c.groups.allSatisfy { $0.filter { $0.status != .bin }.count == 1 }, "Bin all leaves one of each"); await shot("32 copies binned")
+        c.flip(c.groups[0].first { $0.status != .bin }!, in: c.groups[0]); check(app.binned().n == 3, "the last copy can't go: " + (app.toast ?? "")); app.takeBack(app.binnedItems()); app.toast = nil; app.back()
+        app.go(.finds(Finds(app, .similar))); let s = app.page.finds!; check(s.groups.contains { $0.filter { $0.name.hasPrefix("burst") }.count == 3 }, "the burst is one group"); await rest(0.6); await shot("33 similar")
+        let g = s.groups.first { $0[0].name.hasPrefix("burst") }!; app.large = Large(app, g, at: g[1], browsing: false, bestFirst: true) { _ in }; key(125); check(g[1].status == .bin, "down bins in similar photos"); key(126); check(g[1].status == .none, "up takes back"); await shot("34 similar large"); key(53); s.tidy(g); check(g[0].status == .keep && g[1].status == .bin && g[2].status == .bin, "keep the best, bin the rest"); await shot("35 similar tidied"); app.takeBack(g); app.back()
+        app.go(.finds(Finds(app, .bad))); let b = app.page.finds!; note("       found: " + b.bad.map { $0.0.name + " " + $0.1.rawValue }.sorted().joined(separator: ", ")); check(Set(b.bad.map(\.0.name)) == ["soft.jpg", "shaken.jpg", "black.jpg"], "only the photos that went wrong"); await rest(0.6); await shot("36 blurry and dark")
+        b.choice = 2; check(b.shown.count == 1, "only dark"); b.choice = 0; app.set(b.bad[0].0, .keep); check(b.left.count == 2, "a kept one is left out of Bin all"); b.binAllBad(); await shot("37 blurry question"); check(app.binned().n == 0, "nothing goes before the question is answered"); key(36); await rest(0.2); check(app.binned().n == 2 && b.bad[0].0.status == .keep, "2 binned, the kept one stays"); app.back()
+    }
+    static func stats() async {
+        var d = Dummy(); for n in 0..<900 { let s: Status = [.bin, .keep, .bin, .later, .filed, .gone, .keep][Int(d.next() % 7)], ago = Double(d.next() % 380) * 86400 + Double(d.next() % 50000); app.store.record("/dummy/\(d.next() % 5)/file \(n)." + ["jpg", "mp4", "pdf"][Int(d.next() % 3)], size: Int64(d.next() % 90_000_000), written: Date(), s, when: Date().addingTimeInterval(-ago)) }
+        check([StatsView.bin, StatsView.moved, StatsView.later, StatsView.keep].map { p in p.of({ var t = Tally(); t.count(.filed, 1); t.count(.later, 1); t.count(.later, 1); t.count(.keep, 1); t.count(.keep, 1); t.count(.keep, 1); return t }()) } == [0, 1, 2, 3], "each colour shows its own number"); app.home(); await shot("40 start"); app.go(.stats); await shot("41 stats"); if let s = scroller(d2: Tour.d.window.contentView!) { for n in 1...3 { s.contentView.scroll(to: NSPoint(x: 0, y: Double(n) * 640)); s.reflectScrolledClipView(s.contentView); await shot("41 stats \(n)") } }; app.back()
+    }
+    struct Dummy { var s: UInt64 = 88172645463325252; mutating func next() -> UInt64 { s ^= s << 13; s ^= s >> 7; s ^= s << 17; return s } }
+    static func scroller(d2 v: NSView) -> NSScrollView? { if let s = v as? NSScrollView, (s.documentView?.frame.height ?? 0) > s.frame.height + 50 { return s }; for x in v.subviews.reversed() { if let s = scroller(d2: x) { return s } }; return nil }
+    static func welcome() async {
+        app.go(.welcome(Welcome(app))); let w = app.page.welcome!; await shot("50 welcome 1"); key(36); await rest(0.4); check(w.step == 1, "Return goes on"); await shot("51 welcome 2")
+        for k in [123, 124, 126, 125] as [UInt16] { key(k); await rest(0.4) }; check(w.did.count == 4, "all four keys tried"); check(app.store.total().swipes == 0, "practising changes nothing"); await shot("52 welcome 2 done"); key(36); await rest(0.4); await shot("53 welcome 3"); key(36); check(app.settings.welcomed && app.page.welcome == nil, "it ends on the start page and won't come back")
     }
 
     static func lists() async {

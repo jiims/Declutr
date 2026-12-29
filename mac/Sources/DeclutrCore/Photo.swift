@@ -8,8 +8,9 @@ public enum Photo {
     public static func small(_ path: String, _ size: Int) -> CGImage? {
         guard let s = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary), CGImageSourceGetCount(s) > 0 else { return nil }
         // Developing a camera raw file takes long, and the camera put a good picture inside.
-        let make = raw.contains((path as NSString).pathExtension.lowercased()) ? kCGImageSourceCreateThumbnailFromImageIfAbsent : kCGImageSourceCreateThumbnailFromImageAlways
-        return CGImageSourceCreateThumbnailAtIndex(s, 0, [make: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: size, kCGImageSourceShouldCacheImmediately: true] as CFDictionary)
+        func get(_ make: CFString) -> CGImage? { CGImageSourceCreateThumbnailAtIndex(s, 0, [make: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: size, kCGImageSourceShouldCacheImmediately: true] as CFDictionary) }
+        if raw.contains((path as NSString).pathExtension.lowercased()), let p = get(kCGImageSourceCreateThumbnailFromImageIfAbsent), max(p.width, p.height) >= min(size, 1000) { return p }
+        return get(kCGImageSourceCreateThumbnailFromImageAlways)
     }
     /// How big the photo really is, the right way up.
     public static func pixels(_ path: String) -> (w: Int, h: Int)? {

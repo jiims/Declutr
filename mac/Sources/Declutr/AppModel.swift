@@ -12,10 +12,12 @@ enum About {
 
 /// A page that Back can return to.
 @MainActor final class Page: Identifiable {
-    enum What { case hello, home, places, deck(Deck), groups(months: Bool), browse(Browse), bin, settings, log, stats, copies, similar, bad, shrink }
+    enum What { case hello, home, welcome(Welcome), places, deck(Deck), groups(months: Bool), browse(Browse), finds(Finds), bin, settings, log, stats, shrink }
     let what: What
     init(_ w: What) { what = w }
     var deck: Deck? { if case .deck(let d) = what { return d }; return nil }
+    var finds: Finds? { if case .finds(let f) = what { return f }; return nil }
+    var welcome: Welcome? { if case .welcome(let w) = what { return w }; return nil }
     var browse: Browse? { if case .browse(let b) = what { return b }; return nil }
 }
 
@@ -41,6 +43,9 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
     var listening: Act?
     private(set) var elsewhere: [Item] = []
     private(set) var unplugged = 0
+    private(set) var copies: Copies?
+    private(set) var similar: Similar?
+    @ObservationIgnored private var told = 0
     var binHere = false
     @ObservationIgnored private var sawDone = false
     @ObservationIgnored private var beat: Timer?
@@ -56,6 +61,7 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
         mover.busy = { [weak self] n in MainActor.assumeIsolated { self?.work(n) } }
         beat = Timer.scheduledTimer(withTimeInterval: 0.7, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.onBeat() } }
         look(); open(folders.isEmpty ? settings.folders : folders, remember: !folders.isEmpty)
+        if roots.chosen.isEmpty, !settings.welcomed { pages = [Page(.welcome(Welcome(self)))] }
     }
     var page: Page { pages.last! }
     var deck: Deck? { page.deck }
@@ -96,7 +102,8 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
         findElsewhere(); if !stay { home() }
     }
     func rescan() { open(roots.chosen, stay: true) }
-    func addFolders(_ f: [String]) { var r = roots; for p in f { if let no = Roots.refuse(p) { say(no) } else if !r.add(p) { say("That folder is already open.") } }; if r != roots { open(r.chosen, stay: !roots.chosen.isEmpty) } }
+    func addFolders(_ f: [String]) { var r = roots; for p in f { if let no = Roots.refuse(p) { say(no) } else if !r.add(p) { say("That folder is already open, or inside one that is.") } }; if r != roots { open(r.chosen, stay: !roots.chosen.isEmpty) } }
+    func addFolder() { if let f = pick("Choose one or more folders to add", many: true) { addFolders(f) } }
     func removeFolder(_ f: String) { var r = roots; r.remove(f); let stay = !r.chosen.isEmpty; settings.folders = r.chosen; settings.save(); if stay { open(r.chosen, stay: true) } else { roots = r; open([], stay: false) } }
     func dropped(_ urls: [URL]) {
         var f: [String] = []; for u in urls { let p = Disk.isFolder(u.path) ? u.path : (u.path as NSString).deletingLastPathComponent; if !f.contains(p) { f.append(p) } }
@@ -109,7 +116,7 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
     func diskCame() { if roots.chosen.contains(where: { Disk.isFolder($0) && !scan.roots.available(atStart: $0) }) { rescan() } else { findElsewhere() } }
 
     private func onBeat() {
-        if sawDone { return }; let done = scan.done, items = scan.items; if items.count != snap.count || done { snap = items; tick += 1 }
+        watch(); if sawDone { return }; let done = scan.done, items = scan.items; if items.count != snap.count || done { snap = items; tick += 1 }
         if done { sawDone = true; startChecks() }
         for p in pages { if let d = p.deck, p === page { if done || d.current == nil { d.refill(keep: true) } } }
     }
@@ -127,7 +134,7 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
     func go(_ w: Page.What) { page.deck?.leave(); pages.append(Page(w)); listening = nil; if pages.count > 12 { pages.remove(at: 1) } }
     func home() { for p in pages { p.deck?.leave() }; listening = nil; pages = [Page(roots.chosen.isEmpty ? .hello : .home)] }
     /// To the page you came from, at the same place in its list.
-    func back() { if pages.count < 2 { if case .home = page.what {} else { home() }; return }; page.deck?.leave(); pages.removeLast(); listening = nil; page.deck?.resume(); tick += 1 }
+    func back() { if pages.count < 2 { if case .home = page.what {} else { home() }; return }; page.deck?.leave(); pages.removeLast(); listening = nil; page.deck?.resume(); page.finds?.update(again: true); tick += 1 }
     func swipe(_ title: String, later: Bool = false, _ which: @escaping (Item) -> Bool) { go(.deck(Deck(self, title, later: later, belongs: which))) }
     func showBin() { binHere = false; go(.bin) }
     func say(_ s: String) { toast = s; toastEnd?.cancel(); toastEnd = Task { try? await Task.sleep(for: .seconds(6)); if !Task.isCancelled { withAnimation { self.toast = nil } } } }
@@ -150,6 +157,7 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
             if key == "Escape" { back(); return true }
             return deck.press(key, held: held, shift: shift)
         }
+        if let w = page.welcome, !command, !control, !option { return w.press(key, held: held) }
         if let b = page.browse, !option, !control, b.press(key, command: command) { return true }
         if key == "Escape", !command { back(); return true }
         return false
@@ -202,8 +210,13 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
     func takeBack(_ list: [Item]) { for i in list { store.set(i, .none); i.problem = nil }; tick += 1 }
 
     // ----- checks in the background, filled in further on -----
-    private func startChecks() {}
-    private func stopChecks() {}
+    private func startChecks() { let c = Copies(), s = Similar(); s.after = c; copies = c; similar = s; c.start(snap, store); s.start(snap, store); page.finds?.update() }
+    private func stopChecks() { copies?.stop = true; similar?.stop = true; copies = nil; similar = nil }
+    /// The check whose page is open hurries, and its page shows how far it is.
+    private func watch() {
+        let f = page.finds; copies?.front = f?.sort == .copies; similar?.front = f != nil && f!.sort != .copies; let now = (copies?.done == true ? 1 : 0) + (similar?.done == true ? 2 : 0)
+        if let f, now != told || f.sort == .copies && copies?.done == false || f.sort != .copies && similar?.done == false { f.update(); tick += 1 }; told = now
+    }
     var isShrinkBusy: Bool { false }
     func isShrinking(_ i: Item) -> Bool { false }
     func canTrim(_ i: Item) -> Bool { false }
