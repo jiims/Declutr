@@ -2,6 +2,7 @@
 // Only in the test build (build.sh --tour): walks through the app on a folder of dummy files, and writes down what it finds.
 import AppKit
 import DeclutrCore
+import PDFKit
 import SwiftUI
 
 @MainActor enum Tour {
@@ -25,13 +26,15 @@ import SwiftUI
         await rest(0.6); guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"), let i = unsafeBitCast(f, to: Shot.self)(.null, 8, UInt32(d.window.windowNumber), 1)?.takeRetainedValue() else { own(name); return }
         save(NSBitmapImageRep(cgImage: i), name)
     }
+    /// The middle of the window as it is on screen now, to see whether something moved.
+    static func picture(_ v: NSView) -> Data? { guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"), let i = unsafeBitCast(f, to: Shot.self)(.null, 8, UInt32(d.window.windowNumber), 1)?.takeRetainedValue(), let c = i.cropping(to: CGRect(x: i.width * 3 / 10, y: i.height / 5, width: i.width * 4 / 10, height: i.height / 2)) else { return nil }; return NSBitmapImageRep(cgImage: c).tiffRepresentation }
     static func own(_ name: String) { let v = d.window.contentView!, r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r); save(r, name + " (drawn)") }
     static func save(_ r: NSBitmapImageRep, _ n: String) { try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/" + n + ".png")) }
 
     /// A real key press, through the same way in as the keyboard.
     static func key(_ code: UInt16, _ s: String = "", _ f: NSEvent.ModifierFlags = []) { if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: f, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: d.window.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code) { NSApp.sendEvent(e) } }
     static func mouse(_ from: CGPoint, _ to: CGPoint, steps: Int = 8, hold: String? = nil) async {
-        func send(_ t: NSEvent.EventType, _ p: CGPoint) { if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: d.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.sendEvent(e) } }
+        func send(_ t: NSEvent.EventType, _ p: CGPoint) { if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: d.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.postEvent(e, atStart: false) } }
         send(.leftMouseDown, from); for n in 1...steps { await rest(0.02); send(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * Double(n) / Double(steps), y: from.y + (to.y - from.y) * Double(n) / Double(steps))) }
         if let hold { await shot(hold) }; send(.leftMouseUp, to); await rest(0.4)
     }
@@ -39,7 +42,8 @@ import SwiftUI
     static func run() async {
         check(await until(20) { app.scan.done && app.snap.count > 0 }, "scan done: \(app.snap.count) files"); check(Look.haveLetters, "Host Grotesk loaded")
         check(!app.snap.contains { $0.path.contains(".photoslibrary") }, "photo library skipped")
-        await rest(1.5); await shot("01 start"); await swiping(); await lists()
+        let parts: [(String, () async -> Void)] = [("swiping", swiping), ("lists", lists), ("papers", papers)], only = ProcessInfo.processInfo.environment["DECLUTR_PART"]
+        await rest(1); await shot("01 start"); for p in parts where only == nil || only == p.0 { await p.1() }
     }
 
     static func swiping() async {
@@ -68,6 +72,33 @@ import SwiftUI
         app.confirm("Empty the Bin?", Say.files(n) + " will go to the Mac Trash. You can still get them back from there. The space is free once you empty that too.", "Empty the Bin") {}; await shot("09 question"); app.ask = nil
         let list = app.binnedItems(), real = Files.toTrash; var trashed: [URL] = []; Files.toTrash = { let u = try real($0); if let u { trashed.append(u) }; return u }; app.empty(list, toFolder: false)
         check(await until { app.busyText == nil }, "emptying ends"); check(trashed.count == 2 && list.allSatisfy { !Disk.exists($0.path) } && trashed.allSatisfy { Disk.exists($0.path) }, "both are in the Mac Trash"); Files.toTrash = real; await shot("10 emptied"); app.home()
+    }
+
+    /// The wheel, given to whatever view the window finds under the pointer.
+    static func scroll(_ y: Int32) async {
+        let f = d.window.frame; Holder.scrolling = true; let hit = d.window.contentView!.hitTest(NSPoint(x: f.width / 2, y: f.height / 2 + 60)); Holder.scrolling = false
+        for _ in 0..<10 { if let e = CGEvent(scrollWheelEvent2Source: nil, units: .pixel, wheelCount: 1, wheel1: y / 10, wheel2: 0, wheel3: 0), let n = NSEvent(cgEvent: e) { hit?.scrollWheel(with: n) }; await rest(0.02) }
+    }
+    static func papers() async {
+        func state() -> [String] { app.snap.filter(\.document).map { "\($0.name) \(Disk.facts($0.path)!.size) \(Disk.facts($0.path)!.written.timeIntervalSince1970)" }.sorted() }
+        let dir = app.snap.first { $0.document }.map(\.folder) ?? "", was = state(), files = (try? FileManager.default.contentsOfDirectory(atPath: dir))?.sorted() ?? []; check(!app.snap.contains { $0.name.hasPrefix("~$") }, "~$ files are skipped")
+        app.home(); app.swipe("Documents") { $0.document }; let deck = app.deck!; let mid = CGPoint(x: d.window.contentView!.bounds.midX, y: d.window.contentView!.bounds.midY + 60)
+        var seen = 0; while seen < 12, let i = deck.current, let p = deck.now?.paper { seen += 1
+            let t = Date(); _ = await until(30) { if case .looking = p.state { return false }; return true }; let took = Date().timeIntervalSince(t)
+            switch p.state {
+            case .no(let s): check(i.name.contains("damaged") || i.name.contains("secret"), i.name + ": " + s); await shot("20 " + i.name)
+            case .looking: check(false, i.name + " never opened")
+            default:
+                check(!i.name.contains("damaged"), i.name + " opens, \(p.pages) pages, " + String(format: "%.1f s", took)); await rest(1); await shot("20 " + i.name)
+                p.turn(1); await rest(0.6); await shot("21 " + i.name + " next"); let before = d.window.contentView!, had = picture(before); await scroll(-700); await rest(0.7); check(picture(before) != had, "the mouse wheel scrolls " + i.name); await shot("22 " + i.name + " scrolled"); if p.pages > 1 { check(p.page > 2 || p.pages < 4, "page \(p.page) of \(p.pages) after turning and scrolling"); key(119); await rest(0.6); check(p.page == p.pages, "End goes to the last page"); await shot("22b " + i.name + " end") }
+                check(d.window.firstResponder === d.window || !(d.window.firstResponder is PDFView), "keys stay with the app")
+            }
+            if i.name.contains("letter.docx") { await mouse(mid, CGPoint(x: mid.x + 250, y: mid.y - 8), hold: "23 dragging a document"); check(i.status == .keep, "dragging a document keeps it") } else { key(124); await rest(0.35); check(i.status == .keep, "the arrow key still swipes " + i.name) }
+        }
+        app.back(); app.go(.browse(Browse(app, "Documents") { $0.document })); await rest(2.5); await shot("24 documents grid"); app.home()
+        check(state() == was, "size and date of every document unchanged"); check(((try? FileManager.default.contentsOfDirectory(atPath: dir))?.sorted() ?? []) == files, "nothing new beside them")
+        // Quick swiping past documents that are still opening.
+        for i in app.snap where i.document { app.set(i, .none) }; app.swipe("Fast") { $0.document }; let t = Date(); var slow = 0.0; while app.deck?.current != nil { let a = Date(); key(124); slow = max(slow, Date().timeIntervalSince(a)); await rest(0.02) }; check(slow < 0.15, String(format: "swiping doesn't wait for previews: slowest key %.0f ms, all in %.1f s", slow * 1000, Date().timeIntervalSince(t))); app.home()
     }
 
     static func lists() async {

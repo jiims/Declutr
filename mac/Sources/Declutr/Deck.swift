@@ -201,5 +201,3 @@ struct DeckView: View {
         }
     }
 }
-struct PaperBar: View { let paper: Paper; var body: some View { EmptyView() } }
-extension Paper { func press(_ key: String) -> Bool { false } }

@@ -15,4 +15,5 @@ try FileManager.default.createDirectory(atPath: p("Copies"), withIntermediateDir
 Dummy.write(Dummy.scene(77), p("Fake.photoslibrary/originals/never shown.jpg"))
 try await Dummy.video(p("Clips/wide clip.mp4")); try await Dummy.video(p("Clips/hevc clip.mov"), codec: .hevc); try await Dummy.video(p("Clips/phone turned.mov"), turned: true); try await Dummy.video(p("Clips/no sound.mp4"), seconds: 3, sound: false)
 try await Dummy.video(p("Clips/big noisy.mp4"), w: 1920, h: 1080, seconds: 12, rate: 60_000_000, noise: true)
+try Dummy.papers(p("Papers"))
 print("made", root)
