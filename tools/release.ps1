@@ -34,6 +34,8 @@ if ($Publish) {
     try {
         Invoke-Git read-tree HEAD
         Invoke-Git add -f release/Declutr.exe release/update.txt release/notes.md
+        # The Mac app is built on a Mac and put here by hand. It goes with every version, so that the link to the latest one keeps working.
+        if (Test-Path release\Declutr-Mac.zip) { Invoke-Git add -f release/Declutr-Mac.zip } else { Write-Warning 'No release\Declutr-Mac.zip, so this version has no Mac download.' }
         $commit = Invoke-Git commit-tree (Invoke-Git write-tree) -p HEAD -m "Declutr $version"
     } finally { $env:GIT_INDEX_FILE = $null; Remove-Item .git\release-index -ErrorAction SilentlyContinue }
     Invoke-Git push -q origin "${commit}:refs/tags/v$version"

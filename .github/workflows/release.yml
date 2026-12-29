@@ -12,4 +12,4 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       - run: git clone -q --depth 1 --branch "$GITHUB_REF_NAME" "https://github.com/$GITHUB_REPOSITORY" .
-      - run: gh release create "$GITHUB_REF_NAME" release/Declutr.exe release/update.txt --verify-tag --title "Declutr ${GITHUB_REF_NAME#v}" --notes-file release/notes.md
+      - run: gh release create "$GITHUB_REF_NAME" release/Declutr.exe release/update.txt $(ls release/Declutr-Mac.zip 2>/dev/null || true) --verify-tag --title "Declutr ${GITHUB_REF_NAME#v}" --notes-file release/notes.md
