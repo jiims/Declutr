@@ -1,12 +1,12 @@
 # Declutr
 
-A free photo, video and document cleaner for Windows. Choose any folder, and Declutr shows what is in it one at a time, the biggest first: **left to bin, right to keep, up to save for later**. Use the arrow keys, your own keys, the mouse or a touch screen.
+A free photo, video and document cleaner for Windows and Mac. Choose any folder, and Declutr shows what is in it one at a time, the biggest first: **left to bin, right to keep, up to save for later**. Use the arrow keys, your own keys, the mouse or a touch screen.
 
-Binning a file doesn't move it yet. When you empty the Bin, your files go to the Windows Recycle Bin, where you can still get them back.
+Binning a file doesn't move it yet. When you empty the Bin, your files go to the Windows Recycle Bin, or the Trash on a Mac, where you can still get them back.
 
 ![Swiping through photos in Declutr: right to keep, left to bin, up for later](docs/swipe.gif)
 
-**[Download Declutr.exe](https://github.com/jiims/Declutr/releases/latest/download/Declutr.exe)** for Windows 10 and 11. It is free, and your files never leave your PC.
+**[Download Declutr.exe](https://github.com/jiims/Declutr/releases/latest/download/Declutr.exe)** for Windows 10 and 11, or **[Declutr for Mac](https://github.com/jiims/Declutr/releases/latest/download/Declutr-Mac.zip)** for macOS 14 or later. It is free, and your files never leave your computer.
 
 | | |
 |---|---|
@@ -22,6 +22,22 @@ The pictures, files and numbers in these screenshots are made up.
 Double-click `Declutr.exe`. There is nothing to install. It works on 64-bit Windows 10 and 11.
 
 If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few seconds and uses the compiler that is already part of Windows. If Windows says "Windows protected your PC", that is because the app isn't signed.
+
+## On a Mac
+
+The Mac app needs macOS 14 or later and runs on Apple and Intel chips. It was tested on an Apple M1 with macOS 27. The Intel version has only run through Rosetta so far, not on a real Intel Mac.
+
+Unzip `Declutr-Mac.zip` and open Declutr. The first time, macOS stops it because the app isn't signed by Apple: click **Done**, then go to System Settings > Privacy & Security and click **Open Anyway**.
+
+It does the same as the Windows app, except that:
+
+- files go to the Mac Trash
+- it doesn't update itself, but Settings has a button that opens the releases page
+- Word and PowerPoint previews look the way the Mac shows them
+- Photos libraries, and files that are only in iCloud, are skipped
+- undo is Cmd+Z, and sizes are counted the way Finder does
+
+The code is in the `mac` folder. The rest of this page is about the Windows app.
 
 ## What it does
 
