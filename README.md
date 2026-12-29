@@ -6,7 +6,7 @@ Binning a file doesn't move it yet. When you empty the Bin, your files go to the
 
 ![Swiping through photos in Declutr: right to keep, left to bin, up for later](docs/swipe.gif)
 
-**[Download Declutr.exe](https://github.com/jiims/Declutr/releases/latest/download/Declutr.exe)** for Windows 10 and 11, or **[Declutr for Mac](https://github.com/jiims/Declutr/releases/latest/download/Declutr-Mac.zip)** for macOS 14 or later. It is free, and your files never leave your computer.
+**[Download Declutr.exe](https://github.com/jiims/Declutr/releases/latest/download/Declutr.exe)** for Windows 10 and 11, or **[Declutr for Mac](https://github.com/jiims/Declutr/releases/latest/download/Declutr-Mac.zip)** for Macs with an Apple chip (M1 or newer) and macOS 14 or later. It is free, and your files never leave your computer.
 
 | | |
 |---|---|
@@ -25,7 +25,7 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 
 ## On a Mac
 
-The Mac app needs macOS 14 or later and runs on Apple and Intel chips. It was tested on an Apple M1 with macOS 27. The Intel version has only run through Rosetta so far, not on a real Intel Mac.
+The Mac app is made for Apple chips (M1 and newer) and needs macOS 14 or later. It was tested on an Apple M1 with macOS 27. It may open on an Intel Mac too, but that is untested.
 
 Unzip `Declutr-Mac.zip` and open Declutr. The first time, macOS stops it because the app isn't signed by Apple: click **Done**, then go to System Settings > Privacy & Security and click **Open Anyway**.
 
