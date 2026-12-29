@@ -57,7 +57,7 @@ namespace Declutr
 
     class Similar
     {
-        public List<List<Item>> Groups = new List<List<Item>>(); public volatile bool Done, Stop; int read, total;
+        public List<List<Item>> Groups = new List<List<Item>>(); public volatile bool Done, Stop, Front; public Copies After; int read, total;      // starts by itself after that check, or at once when its page is open (Front)
         public double Progress { get { return total == 0 ? 0 : read / (double)total; } }
 
         public void Start(List<Item> all, Store store)
@@ -66,12 +66,15 @@ namespace Declutr
         }
         public void Run(List<Item> all, Store store)
         {
+            while (After != null && !After.Done && !Front && !Stop) Thread.Sleep(50);
             // Screenshots are left out: two pages of text look alike when they are this small.
             var photos = all.Where(i => !i.Video && !i.Screenshot && !i.Missing && i.Status != Status.Gone).OrderBy(i => i.Written).ThenBy(i => i.Path).ToList(); var looks = new Looks[photos.Count]; total = photos.Count; int at = -1;
             var hands = Enumerable.Range(0, Math.Max(1, Math.Min(4, Environment.ProcessorCount / 2))).Select(n => new Thread(() =>
             {
-                int k; while (!Stop && (k = Interlocked.Increment(ref at)) < photos.Count)
+                int k; while (!Stop)
                 {
+                    while (n > 0 && !Front && !Stop && Volatile.Read(ref at) < photos.Count) Thread.Sleep(50);      // one at a time until the page is open
+                    if ((k = Interlocked.Increment(ref at)) >= photos.Count) break; Polite.Work(!Front); Pictures.Quiet = !Front;
                     var i = photos[k]; string known = store.Look(i); Looks l = Looks.Read(known);
                     if (known == null) { try { l = Looks.Of(i.Path); } catch (Exception) { l = null; } store.SetLook(i, l == null ? "-" : l.ToString()); }      // a broken photo is only left out
                     looks[k] = l != null && l.Contrast >= 5 ? l : null; Interlocked.Increment(ref read);
@@ -91,7 +94,7 @@ namespace Declutr
                 for (int b = a + 1; b < k.Length; b++) if (!used[b] && Looks.Alike(la, l[b], when[b] <= near)) { if (g == null) g = new List<int> { a }; g.Add(b); used[b] = true; }
                 if (g != null) o.Add(g.OrderByDescending(n => photos[k[n]].Status == Status.Keep).ThenByDescending(n => (long)l[n].W * l[n].H).ThenByDescending(n => l[n].Sharp).ThenByDescending(n => photos[k[n]].Size).Select(n => photos[k[n]]).ToList());
             }
-            return o.Where(g => g.Any(i => i.Status == Status.None)).OrderByDescending(g => g.Sum(i => i.Size) - g[0].Size).ToList();
+            return o.OrderByDescending(g => g.Sum(i => i.Size) - g[0].Size).ToList();
         }
     }
 }

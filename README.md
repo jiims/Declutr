@@ -15,8 +15,8 @@ If there is no `Declutr.exe` here yet, double-click `build.bat`. It takes a few 
 - Biggest first, newest, oldest or shuffled
 - Videos, photos, screenshots, months or a single folder. What you swiped in one folder stays swiped when you open the folder above it
 - See everything in a folder as a grid that fits the window, with a slider for the picture size
-- Exact copies: finds files that are the same byte for byte, and always leaves one
-- Similar photos: groups shots that look nearly the same, so you can keep the best one
+- Exact copies: finds files that are the same byte for byte, and always leaves one. This and similar photos are looked for in the background as soon as you open a folder
+- Similar photos: groups shots that look nearly the same, so you can keep the best one. Seen large, ↓ puts a photo in the Bin and ↑ takes it back or keeps it
 - Shrink videos: makes big MP4 and MOV videos smaller with the converter in Windows, at 1080p or in their own size
 - Move: one key sends a file to a folder you choose, and undo brings it back
 - Saved for later, undo for every swipe, and choices that are remembered when you come back

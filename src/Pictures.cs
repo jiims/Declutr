@@ -79,7 +79,8 @@ namespace Declutr
             }
         }
 
-        static FileStream Open(string p) { return new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+        [ThreadStatic] public static bool Quiet;      // for a check in the background, see Polite
+        static FileStream Open(string p) { var f = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); if (Quiet) Polite.Read(f, true); return f; }
 
         /// <summary>For comparing photos. Also says how big the photo really is, or 0 when only a preview could be had.</summary>
         public static BitmapSource Decode(string path, int max, out int w, out int h) { w = h = 0; return (Media.NeedsShell(path) ? null : Large(path, max, out w, out h)) ?? Shell(path, max); }

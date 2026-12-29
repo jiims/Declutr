@@ -36,6 +36,24 @@ namespace Declutr
             t.Restart(); for (int n = 1; n <= 40; n++) { g.ScrollToVerticalOffset(g.ScrollableHeight * n / 40); g.UpdateLayout(); Pump(1); } long scroll = t.ElapsedMilliseconds / 40; g.ScrollToVerticalOffset(g.ScrollableHeight / 2); g.UpdateLayout(); var mid = g.First; t.Restart(); for (int n = 0; n < 30; n++) { g.Size = 90 + n * 11; Pump(1); } long slide = t.ElapsedMilliseconds / 30;
             Is(Math.Abs(g.List.IndexOf(g.First) - g.List.IndexOf(mid)) < g.Columns, "changing the size keeps your place"); Console.WriteLine("      grid opens in " + open + " ms, each jump " + scroll + " ms, each step of the slider " + slide + " ms"); Is(open < 1500 && scroll < 100 && slide < 150, "the grid stays quick"); w.Close(); return bad;
         }
+        /// <summary>Opening a folder starts both checks by itself, and swiping doesn't notice them.</summary>
+        static int Ahead(string root, string data)
+        {
+            var big = new byte[1 << 20]; new Random(5).NextBytes(big); string films = Path.Combine(root, "Films"); Directory.CreateDirectory(films); for (int n = 0; n < 4; n++) using (var f = File.Create(Path.Combine(films, "film " + n + ".mp4"))) for (int k = 0; k < 400; k++) f.Write(big, 0, big.Length);
+            using (var f = new FileStream(Path.Combine(films, "film 0.mp4"), FileMode.Open)) Is(Polite.Read(f, true) && Polite.Read(f, false), "Windows takes the wish to read politely");
+            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var w = new MainWindow(Path.Combine(data, "ahead"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Show(); w.Open(root);
+            while (w.Copies == null) Pump(10); Is(w.Similar != null, "opening a folder starts both checks"); int during = 0; double worst = 0, sum = 0; var t = new System.Diagnostics.Stopwatch();
+            var d = Start(w, i => !i.Video, "Photos"); Func<double> swipe = () => { t.Restart(); d.Press(Key.Right, false, false); while (d.Showing == null || d.Showing.Shown == null) { Pump(5); if (t.ElapsedMilliseconds > 5000) break; } return t.ElapsedMilliseconds; }; swipe();
+            while (!w.Similar.Done && during < 40) { double ms = swipe(); if (w.Similar.Done) break; during++; sum += ms; worst = Math.Max(worst, ms); Pump(150); }
+            for (int n = 0; !w.Similar.Done && n < 1200; n++) Pump(100); Is(w.Copies.Done && w.Similar.Done && w.Copies.Groups.Any(g => g.Count == 4 && g[0].Name.StartsWith("film")) && w.Similar.Groups.Count > 0, "both finish while their pages stay closed");
+            double worst2 = 0, sum2 = 0; for (int n = 0; n < 20; n++) { double ms = swipe(); sum2 += ms; worst2 = Math.Max(worst2, ms); Pump(150); }
+            Console.WriteLine("      next picture while checking: " + (sum / Math.Max(1, during)).ToString("0") + " ms, longest " + worst + " (" + during + " swipes). With nothing going on: " + (sum2 / 20).ToString("0") + " ms, longest " + worst2); Is(during > 0 && sum / during < sum2 / 20 + 120, "swiping stays quick meanwhile");
+            Func<string, bool> says = s => All<System.Windows.Controls.TextBlock>(w).Any(x => x.IsVisible && x.Text.Contains(s)); w.Home(); Pump(200); Press(w, "Exact copies"); Pump(1); Is(says("of the same file") && !says("Comparing"), "Exact copies is ready at once"); Shot(w, "95-copies");
+            var g4 = w.Copies.Groups.First(g => g.Count == 4 && g[0].Name.StartsWith("film")); File.Delete(g4[0].Path); Is(Copies.Sure(g4).Count == 0 && Copies.Extras(g4).Count == 3, "nothing is binned when the one that would stay is gone");
+            w.Store.Set(g4[0], Status.Gone); w.Store.Set(g4[2], Status.Keep); var now = Copies.Now(w.Copies.Groups).First(g => g[0].Name.StartsWith("film")); Is(now.Count == 3 && now[0] == g4[2] && Copies.Sure(now).Count == 2, "the list follows what happened since: gone ones are left out, a kept one comes first");
+            w.Home(); Pump(200); Press(w, "Similar photos"); Pump(1); Is(!says("Looking at your photos"), "Similar photos too"); Shot(w, "96-similar");
+            w.Open(films); Pump(1500); var was = w.Copies; w.Open(root); Is(was.Stop && w.Copies == null, "another folder stops the old checks"); while (!Find(w, "Exact copies")) Pump(1); for (int n = 0; n < 100 && !(w.Copies != null && w.Copies.Done && says("of the same file")); n++) Pump(50); Is(says("of the same file") && w.Copies.Front, "opening the page straight away works, and hurries"); w.Close(); Pump(200); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
+        }
         /// <summary>The longest time the window didn't answer while this ran, and how long it all took.</summary>
         static long Stall(string what, Action go)
         {
@@ -173,7 +191,7 @@ namespace Declutr
             string root = Path.GetFullPath(a[0]), data = Path.GetFullPath(a[1]); shots = Path.GetFullPath(a[2]); Directory.CreateDirectory(shots);
             if (a.Length > 3 && a[3] == "screens") return Screens(root, data, false);
             if (a.Length > 3 && a[3] == "videos") return Screens(root, data, true);
-            if (a.Length > 3 && a[3] == "trim") return TrimPage(root, data); if (a.Length > 3 && a[3] == "back") return BackPage(root, data); if (a.Length > 3 && a[3] == "time") return Timeline(root, data); if (a.Length > 3 && a[3] == "bin") return BinPage(root, data); if (a.Length > 3 && a[3] == "full") return Full(root, data); if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
+            if (a.Length > 3 && a[3] == "trim") return TrimPage(root, data); if (a.Length > 3 && a[3] == "back") return BackPage(root, data); if (a.Length > 3 && a[3] == "time") return Timeline(root, data); if (a.Length > 3 && a[3] == "bin") return BinPage(root, data); if (a.Length > 3 && a[3] == "full") return Full(root, data); if (a.Length > 3 && a[3] == "ahead") return Ahead(root, data); if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
             var near = new DateTime(2025, 12, 25);
             Is(Media.DateOf("IMG_20230412_1.jpg", near) == new DateTime(2023, 4, 12), "date from a phone name");
             Is(Media.DateOf("image_01_24122025.jpg", near) == new DateTime(2025, 12, 24), "date written day first");
@@ -378,7 +396,9 @@ namespace Declutr
             w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
             }
             Press(w, "Similar photos"); Pump(3000); Shot(w, "25-similar"); Press(w, "Keep the best, bin the rest"); Pump(400); Shot(w, "26-similar-sorted"); var sim = w.Items().Where(i => i.Status == Status.Bin).ToList(); Is(sim.Count == 2 && sim.All(i => i.Size > 1000000 && File.Exists(i.Path)) && w.Items().Count(i => i.Status == Status.Keep) == 1, "similar photos: one is kept, the rest wait in the Bin");
-            typeof(MainWindow).GetMethod("ShowLarge", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, new object[] { w.Items().Where(i => i.Folder.EndsWith("Burst")).ToList(), w.Items().First(i => i.Name == "burst 2.jpg"), new Action<Item>(x => { }), false }); Pump(900); Shot(w, "27-large"); w.LargeKey(Key.Right); w.LargeKey(Key.Escape); Is(w.LargeKey == null, "a large photo closes again");
+            typeof(MainWindow).GetMethod("ShowLarge", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, new object[] { w.Items().Where(i => i.Folder.EndsWith("Burst")).ToList(), w.Items().First(i => i.Name == "burst 2.jpg"), new Action<Item>(x => { }), false }); Pump(900); Shot(w, "27-large");
+            var lg = w.Items().First(i => i.Name == "burst 2.jpg"); var lwas = lg.Status; w.LargeKey(Key.Down); Pump(50); bool b1 = lg.Status == Status.Bin && Find2(w, "✓ In the Bin") && Find2(w, "↑ Take back"); Pump(50); Shot(w, "27-large-binned"); w.LargeKey(Key.Down); b1 &= lg.Status == Status.Bin; w.LargeKey(Key.Up); bool b2 = lg.Status == Status.None; w.LargeKey(Key.Up); Pump(50); bool b3 = lg.Status == Status.Keep && Find2(w, "✓ Kept"); w.LargeKey(Key.Up); b3 &= lg.Status == Status.Keep; Pump(50); Shot(w, "27-large-kept"); w.Store.Set(lg, lwas);
+            Is(b1 && b2 && b3, "large: down bins, up takes back, up again keeps"); w.LargeKey(Key.Right); w.LargeKey(Key.Escape); Is(w.LargeKey == null, "a large photo closes again");
             foreach (var i in w.Items()) if (i.Status != Status.None) w.Store.Set(i, Status.None);
             d = Start(w, i => !i.Folder.EndsWith("Clips"), "Everything else"); Pump(1200); Shot(w, "4-photo");
             d.Press(Key.M, false, false); Is(!new Settings(Path.Combine(data, "ui")).Muted, "turning sound on is remembered"); d.Press(Key.M, false, false); Is(new Settings(Path.Combine(data, "ui")).Muted, "and so is turning it off");
@@ -439,6 +459,7 @@ namespace Declutr
         {
             var m = typeof(MainWindow).GetMethod("Swipe", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance); m.Invoke(w, new object[] { title, which }); return w.Deck;
         }
+        static bool Find2(DependencyObject o, string text) { return All<System.Windows.Controls.TextBlock>(o).Any(t => t.Text == text); }
         static void Press(DependencyObject o, string text) { if (!Find(o, text)) throw new Exception("No button: " + text); }
         static bool Find(DependencyObject o, string text)
         {

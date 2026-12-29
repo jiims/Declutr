@@ -21,7 +21,7 @@ namespace Declutr
     {
         public readonly Store Store; public readonly Settings Settings; public readonly Pictures Pics;
         public Scanner Scan = new Scanner(""); public Updater Updater; public bool Restart;
-        Copies copies;
+        public Copies Copies;
         readonly Grid page = new Grid(), over = new Grid();
         readonly DispatcherTimer beat; const double BarHeight = 36; readonly DockPanel bar = new DockPanel();
         Action refresh; bool sawDone; Act? listening;
@@ -41,7 +41,7 @@ namespace Declutr
             Mover = new Mover(Dispatcher, Store) { Busy = Work }; Paint();
             PreviewKeyDown += OnKey; PreviewMouseUp += (s, e) => { if (e.ChangedButton != MouseButton.XButton1) return; e.Handled = true; string on = over.Children.Count > 0 ? over.Tag as string : null; if (on == "large" && LargeKey != null) LargeKey(Key.Escape); else if (on == "ask") CloseAsk(); else if (on == null && Scan.Root != "") Back(); };
             Drop += (s, e) => { var f = e.Data.GetData(DataFormats.FileDrop) as string[]; if (f != null && f.Length > 0) Open(Directory.Exists(f[0]) ? f[0] : Path.GetDirectoryName(f[0])); };
-            Closed += (s, e) => { if (Deck != null) Deck.Leave(); Scan.Stop(); if (copies != null) copies.Stop = true; if (similar != null) similar.Stop = true; if (Shrinker != null) Shrinker.Stop = true; Store.Dispose(); };
+            Closed += (s, e) => { if (Deck != null) Deck.Leave(); Scan.Stop(); if (Copies != null) Copies.Stop = true; if (Similar != null) Similar.Stop = true; if (Shrinker != null) Shrinker.Stop = true; Store.Dispose(); };
             beat = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) }; beat.Tick += (s, e) => Beat(); beat.Start();
             string start = !string.IsNullOrEmpty(folder) ? folder : Settings.Folder;
             if (Directory.Exists(start)) Open(start); else Welcome();
@@ -110,7 +110,7 @@ namespace Declutr
         public void Open(string folder)
         {
             if (Shrinker != null && Shrinker.Going) { Toast("Wait until the videos are done, or stop them first."); return; }
-            Scan.Stop(); if (copies != null) { copies.Stop = true; copies = null; } if (similar != null) { similar.Stop = true; similar = null; } if (Shrinker != null) { Shrinker.Stop = true; Shrinker = null; }
+            Scan.Stop(); if (Copies != null) { Copies.Stop = true; Copies = null; } if (Similar != null) { Similar.Stop = true; Similar = null; } if (Shrinker != null) { Shrinker.Stop = true; Shrinker = null; }
             Scan = new Scanner(Path.GetFullPath(folder)); snap = new List<Item>(); sawDone = false;
             Settings.Folder = Scan.Root; Settings.Save();
             Scan.Start(Store, Settings.Skip); FindElsewhere(); Home();
@@ -118,9 +118,13 @@ namespace Declutr
 
         void Beat()
         {
-            if (sawDone) { if (copies != null && !copies.Done && refresh != null) refresh(); return; }
+            if (sawDone) return;
             bool done = Scan.Done; snap = Scan.Snapshot();
-            if (Scan.Root != "" && done) sawDone = true;
+            if (Scan.Root != "" && done)
+            {
+                // Both checks start now, so their pages are ready sooner. They remember what they read, so the next time is quick.
+                sawDone = true; Copies = new Copies(); Copies.Start(snap.ToList(), Store); Similar = new Similar { After = Copies }; Similar.Start(snap.ToList(), Store);
+            }
             if (Deck != null) { if (done && Scan.Root != "" || Deck.Current == null) Deck.Refill(true); }
             else if (refresh != null) refresh();
         }
@@ -335,34 +339,30 @@ namespace Declutr
         }
 
         // ----- exact copies -----
+        const string Lost = "The one that would stay has changed or is gone, so nothing was binned.";
         void ShowCopies()
         {
-            var list = Rows(); int shown = -1; var status = Look.Wrap(Look.T("", 14, Look.Soft)); Button all = null;
+            var list = Rows(); int shown = -1; var status = Look.Wrap(Look.T("", 14, Look.Soft)); Button all = null; var mine = Copies; var now = new List<List<Item>>();
             Action draw = null;
             draw = () =>
             {
-                if (copies == null) return;
-                List<List<Item>> g; lock (copies.Groups) g = copies.Groups.ToList();
+                List<List<Item>> g; lock (mine.Groups) g = mine.Groups.ToList(); bool more = shown != g.Count; if (more) { shown = g.Count; now = Copies.Now(g); } g = now;
                 var ex = g.SelectMany(Copies.Extras).ToList(); long b = ex.Sum(i => i.Size);
-                status.Text = (copies.Done ? (g.Count == 0 ? "No two files are the same." : "") : "Comparing files, " + copies.Progress.ToString("0%") + ". ") + (g.Count == 0 ? "" : Say.Count(g.Count, "set", "sets") + " of the same file. The extra copies take up " + Say.Bytes(b) + ".");
+                status.Text = (mine.Done ? (g.Count == 0 ? "No two files are the same." : "") : "Comparing files, " + mine.Progress.ToString("0%") + ". You can carry on swiping. ") + (g.Count == 0 ? "" : Say.Count(g.Count, "set", "sets") + " of the same file. The extra copies take up " + Say.Bytes(b) + ".");
                 all.IsEnabled = ex.Count > 0;
-                if (shown == g.Count) return; shown = g.Count;
+                if (!more) return;
                 list.ItemsSource = g.Select(x => new RowOf { Make = () => CopyRow(x, draw) }).ToList();
             };
             all = Look.Bold("Bin all extra copies", () =>
             {
-                List<List<Item>> g; lock (copies.Groups) g = copies.Groups.ToList(); var ex = g.SelectMany(Copies.Extras).ToList();
+                var ex = now.SelectMany(Copies.Sure).ToList(); if (ex.Count == 0) { Toast(Lost); return; }
                 Confirm("Put " + Say.Files(ex.Count) + " in the Bin?", "One copy of each stays where it is. You can check the Bin and take anything back before you empty it.", "Put in the Bin", () => { foreach (var i in ex) Store.Set(i, Status.Bin); shown = -1; draw(); });
             }); all.IsEnabled = false;
-            if (copies == null)
-            {
-                if (!Scan.Done) { Turn(Frame("Exact copies", "Still looking through the folder. Come back when that has finished.", new Grid()), () => { if (Scan.Done) ShowCopies(); }); return; }
-                copies = new Copies(); copies.Start(snap, Store);
-            }
+            if (Copies == null) { Turn(Frame("Exact copies", "Still looking through the folder. Come back when that has finished.", new Grid()), () => { if (Copies != null) ShowCopies(); }); return; }
             var body = new DockPanel(); DockPanel.SetDock(status, Dock.Top); status.Margin = new Thickness(4, 0, 0, 12); body.Children.Add(status); body.Children.Add(list);
-            var mine = copies; bool last = false;
+            bool last = false; mine.Front = true;
             Turn(Frame("Exact copies", "Only files that are the same byte for byte.", body, all), draw); draw();
-            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }; t.Tick += (s, e) => { if (last || !body.IsLoaded && shown >= 0 && mine != copies) { t.Stop(); return; } last = mine.Done; if (body.IsVisible) draw(); }; t.Start();
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }; t.Tick += (s, e) => { mine.Front = body.IsVisible; if (last || mine != Copies) { t.Stop(); return; } last = mine.Done; if (body.IsVisible) draw(); }; t.Start();
         }
 
         UIElement CopyRow(List<Item> g, Action changed)
@@ -371,7 +371,7 @@ namespace Declutr
             Action fill = null; fill = () =>
             {
                 lines.Children.Clear(); var ex = Copies.Extras(g);
-                var head = new DockPanel(); var b = Look.Btn(Look.T(ex.Count == 0 ? "Sorted" : "Bin the extra copies", 14, Look.Ink, true), ex.Count == 0 ? Look.Green : Look.Pink, () => { foreach (var i in ex) Store.Set(i, Status.Bin); fill(); changed(); }); b.IsEnabled = ex.Count > 0;
+                var head = new DockPanel(); var b = Look.Btn(Look.T(ex.Count == 0 ? "Sorted" : "Bin the extra copies", 14, Look.Ink, true), ex.Count == 0 ? Look.Green : Look.Pink, () => { var sure = Copies.Sure(g); if (sure.Count == 0) { Toast(Lost); return; } foreach (var i in sure) Store.Set(i, Status.Bin); fill(); changed(); }); b.IsEnabled = ex.Count > 0;
                 DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); var h = Look.T(g.Count + " copies" + Say.Dot + Say.Bytes(g[0].Size) + " each", 16, Look.Text, true); h.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(h); lines.Children.Add(head);
                 foreach (var i0 in g)
                 {

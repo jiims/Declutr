@@ -15,7 +15,7 @@ namespace Declutr
     partial class MainWindow
     {
         // ----- work that must not be cut off -----
-        int busy; bool leaving; public Mover Mover; public Shrinker Shrinker; Similar similar;
+        int busy; bool leaving; public Mover Mover; public Shrinker Shrinker; public Similar Similar;
         void Work(int n) { busy += n; if (busy == 0 && leaving) Close(); }
         protected override void OnClosing(CancelEventArgs e)
         {
@@ -36,22 +36,19 @@ namespace Declutr
         // ----- similar photos -----
         void ShowSimilar()
         {
-            if (similar == null)
-            {
-                if (!Scan.Done) { Turn(Frame("Similar photos", "Still looking through the folder. Come back when that has finished.", new Grid()), () => { if (Scan.Done) ShowSimilar(); }); return; }
-                similar = new Similar(); similar.Start(snap, Store);
-            }
-            var mine = similar; var list = Rows(); var status = Look.Wrap(Look.T("", 14, Look.Soft)); bool filled = false;
+            if (Similar == null) { Turn(Frame("Similar photos", "Still looking through the folder. Come back when that has finished.", new Grid()), () => { if (Similar != null) ShowSimilar(); }); return; }
+            var mine = Similar; mine.Front = true; List<List<Item>> now = null; var list = Rows(); var status = Look.Wrap(Look.T("", 14, Look.Soft)); bool filled = false;
             Action draw = null; draw = () =>
             {
-                if (!mine.Done) { status.Text = "Looking at your photos, " + mine.Progress.ToString("0%") + ". The first time takes a while. After that only new photos are looked at."; return; }
-                var ex = mine.Groups.SelectMany(Copies.Extras).ToList();
-                status.Text = mine.Groups.Count == 0 ? "No similar photos to sort out." : Say.Count(mine.Groups.Count, "group", "groups") + ". Keeping one photo of each would clear " + Say.Bytes(ex.Sum(i => i.Size)) + ". Click a photo to see it large.";
-                if (filled) return; filled = true; list.ItemsSource = mine.Groups.Select(g => new RowOf { Make = () => SimilarRow(g, draw) }).ToList();
+                if (!mine.Done) { status.Text = "Looking at your photos, " + mine.Progress.ToString("0%") + ". The first time takes a while, and you can carry on swiping. After that only new photos are looked at."; return; }
+                if (now == null) now = Copies.Now(mine.Groups).Where(g => g.Any(i => i.Status == Status.None)).ToList();
+                var ex = now.SelectMany(Copies.Extras).ToList();
+                status.Text = now.Count == 0 ? "No similar photos to sort out." : Say.Count(now.Count, "group", "groups") + ". Keeping one photo of each would clear " + Say.Bytes(ex.Sum(i => i.Size)) + ". Click a photo to see it large.";
+                if (filled) return; filled = true; list.ItemsSource = now.Select(g => new RowOf { Make = () => SimilarRow(g, draw) }).ToList();
             };
             var body = new DockPanel(); DockPanel.SetDock(status, Dock.Top); status.Margin = new Thickness(4, 0, 0, 12); body.Children.Add(status); body.Children.Add(list);
             Turn(Frame("Similar photos", "Shots that look nearly the same. The one marked Best has the most detail, but look for yourself. Screenshots are left out.", body), draw); draw();
-            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }; t.Tick += (s, e) => { if (filled || mine != similar || body.Parent == null || !body.IsLoaded) { t.Stop(); return; } draw(); }; t.Start();
+            var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }; t.Tick += (s, e) => { mine.Front = body.IsVisible; if (filled || mine != Similar) { t.Stop(); return; } if (body.IsVisible) draw(); }; t.Start();
         }
 
         UIElement SimilarRow(List<Item> g, Action changed)
@@ -60,7 +57,7 @@ namespace Declutr
             {
                 all.Children.Clear(); var ex = Copies.Extras(g); var best = g.FirstOrDefault(i => i.Status != Status.Bin && i.Status != Status.Gone);
                 var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-                var b = Look.Btn(Look.T(ex.Count == 0 ? "Sorted" : "Keep the best, bin the rest", 14, Look.Ink, true), ex.Count == 0 ? Look.Green : Look.Pink, () => { if (best.Status == Status.None) Store.Set(best, Status.Keep); foreach (var i in ex) Store.Set(i, Status.Bin); fill(); changed(); }); b.IsEnabled = ex.Count > 0;
+                var b = Look.Btn(Look.T(ex.Count == 0 ? "Sorted" : "Keep the best, bin the rest", 14, Look.Ink, true), ex.Count == 0 ? Look.Green : Look.Pink, () => { var sure = Copies.Sure(g); if (sure.Count == 0) { Toast(Lost); return; } if (best.Status == Status.None) Store.Set(best, Status.Keep); foreach (var i in sure) Store.Set(i, Status.Bin); fill(); changed(); }); b.IsEnabled = ex.Count > 0;
                 DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); var h = Look.T(Say.Count(g.Count, "photo", "photos") + Say.Dot + Say.Bytes(g.Sum(i => i.Size)), 16, Look.Text, true); h.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(h); all.Children.Add(head);
                 var row = new WrapPanel(); all.Children.Add(row);
                 foreach (var i0 in g)
@@ -95,7 +92,12 @@ namespace Declutr
                     var c = c0; bool on = i.Status == c; string s = c == Status.Bin ? "Bin" : c == Status.Later ? "Later" : "Keep"; var colour = c == Status.Bin ? Look.Pink : c == Status.Later ? Look.Lilac : Look.Green;
                     var b = button(on ? "✓ " + s : s, on ? colour : Look.Panel, on ? Look.Ink : Look.Text, () => { if (i.Status != Status.Gone && !i.Missing) Store.Set(i, i.Status == c ? Status.None : c); words(); }); b.ToolTip = on ? "Click again to undo" : null; row.Children.Add(Look.Gap(b, 8));
                 }
-                else { bool binned = i.Status == Status.Bin; row.Children.Add(Look.Gap(button(binned ? "In the Bin. Take back" : "Put in the Bin", binned ? Look.Green : Look.Pink, Look.Ink, () => { if (i.Status != Status.Gone) Store.Set(i, binned ? Status.None : Status.Bin); words(); }), 8)); }
+                else
+                {
+                    bool binned = i.Status == Status.Bin, kept = i.Status == Status.Keep;
+                    row.Children.Add(Look.Gap(button(binned ? "✓ In the Bin" : "↓ Put in the Bin", binned ? Look.Pink : Look.Panel, binned ? Look.Ink : Look.Text, () => LargeKey(Key.Down)), 8));
+                    row.Children.Add(Look.Gap(button(binned ? "↑ Take back" : kept ? "✓ Kept" : "↑ Keep", kept ? Look.Green : Look.Panel, kept ? Look.Ink : Look.Text, () => LargeKey(Key.Up)), 8));
+                }
                 if (browsing) row.Children.Add(Look.Gap(button("Open", Look.Panel, Look.Text, () => { if (card != null) card.Pause(true); playing = false; try { if (File.Exists(i.Path)) System.Diagnostics.Process.Start(i.Path); } catch (Win32Exception) { Toast("No app on this PC opens this kind of file."); } }), 8));
                 row.Children.Add(Look.Gap(button("Next →", Look.Panel, Look.Text, () => LargeKey(Key.Right)), 8)); row.Children.Add(Look.Gap(button("Close (Esc)", Look.Panel, Look.Text, done), 8));
             };
@@ -110,6 +112,11 @@ namespace Declutr
                 if (k == Key.Space && card != null && card.Moves) { playing = !playing; card.Pause(!playing); }
                 else if (k == Key.Escape || k == Key.Enter || k == Key.Space) done();
                 else if (k == Key.Left) { n = (n + g.Count - 1) % g.Count; show(); } else if (k == Key.Right) { n = (n + 1) % g.Count; show(); }
+                else if ((k == Key.Down || k == Key.Up) && !browsing)
+                {
+                    var i = g[n]; var to = k == Key.Down ? Status.Bin : i.Status == Status.Bin ? Status.None : Status.Keep;      // up: first out of the Bin, then keep
+                    if (i.Status != Status.Gone && !i.Missing && i.Status != to) { Store.Set(i, to); words(); }
+                }
                 else if (k == Settings.Keys[Act.Mute] && card != null && card.Player != null) bar.Sound.Toggle();
             }; show();
         }

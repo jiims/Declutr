@@ -5,7 +5,7 @@ namespace Declutr
     {
         public static readonly string[][] All =
         {
-            new[] { "0.9", "The Bin button says how many files and how much space, so the two numbers no longer look like one. The same goes for the other places that show both.", "In the stats, the chart of what you swiped has 0 in the middle: binned goes down, the rest goes up." },
+            new[] { "0.9", "The Bin button says how many files and how much space, so the two numbers no longer look like one. The same goes for the other places that show both.", "In the stats, the chart of what you swiped has 0 in the middle: binned goes down, the rest goes up.", "Exact copies and similar photos are looked for as soon as you open a folder, quietly in the background while you swipe.", "Similar photos, seen large: down puts the photo in the Bin, up takes it back or keeps it." },
             new[] { "0.8", "Dragging through a big video keeps up with the mouse: it shows a nearby picture at once, and goes to the exact place when you stop.", "The same goes for the handles when you trim a video." },
             new[] { "0.7", "Trim videos: pick a start and an end, then save a new clip or replace the original. The quality stays the same.", "One Bin for every folder: what you binned stays there when you open another folder.", "The video timeline goes where you click or drag, and is also under videos you open large.", "Back goes to the page you came from, at the same place in the list.", "Videos that won't play say why.", "This update log." },
             new[] { "0.6", "A volume slider that remembers its level." },

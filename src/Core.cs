@@ -272,13 +272,13 @@ namespace Declutr
             }
         }
 
-        public string Hash(Item i) { return Known(hashes, i); }
+        public string Hash(Item i) { return Known(hashes, i); }      // these lists have their own locks, so the checks in the background never hold up a swipe
         public void SetHash(Item i, string hash) { Know(hashes, hashLog, i, hash); }
         public string Look(Item i) { return Known(looks, i); }
         public void SetLook(Item i, string look) { Know(looks, lookLog, i, look); }
         string Known(Dictionary<string, string> all, Item i)
         {
-            lock (gate)
+            lock (all)
             {
                 string v; string head = i.Size + "\t" + i.Written.Ticks + "\t";
                 return all.TryGetValue(i.Path, out v) && v.StartsWith(head) ? v.Substring(head.Length) : null;
@@ -286,14 +286,14 @@ namespace Declutr
         }
         void Know(Dictionary<string, string> all, StreamWriter to, Item i, string what)
         {
-            lock (gate)
+            lock (all)
             {
                 string v = i.Size + "\t" + i.Written.Ticks + "\t" + what;
                 if (closed) return; all[i.Path] = v; to.WriteLine(v + "\t" + i.Path);
             }
         }
-        bool closed;
-        public void Dispose() { lock (gate) { closed = true; log.Dispose(); hashLog.Dispose(); lookLog.Dispose(); } }
+        volatile bool closed;
+        public void Dispose() { closed = true; lock (gate) log.Dispose(); lock (hashes) hashLog.Dispose(); lock (looks) lookLog.Dispose(); }
     }
 
     enum Act { Bin, Keep, Later, Undo, Play, Mute, Open, Show, Move }
@@ -454,11 +454,19 @@ namespace Declutr
         }
     }
 
-    /// <summary>Finds files that are the same byte for byte. Only files of equal size are ever read.</summary>
+    /// <summary>Lets a check in the background give way: Windows serves everything else on the disk first, such as the video that is playing.</summary>
+    static class Polite
+    {
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)] static extern bool SetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle f, int what, ref long how, int size);
+        public static bool Read(FileStream f, bool polite) { long how = polite ? 0 : 2; return SetFileInformationByHandle(f.SafeFileHandle, 12, ref how, 4); }      // 12: the priority, 0: very low, 2: normal
+        public static void Work(bool polite) { var p = polite ? ThreadPriority.Lowest : ThreadPriority.BelowNormal; if (Thread.CurrentThread.Priority != p) Thread.CurrentThread.Priority = p; }
+    }
+
+    /// <summary>Finds files that are the same byte for byte. Only files of equal size are ever read. Starts by itself when a folder is opened, and hurries once its page is open (Front).</summary>
     class Copies
     {
         public readonly List<List<Item>> Groups = new List<List<Item>>();   // lock it to read it
-        public volatile bool Done, Stop;
+        public volatile bool Done, Stop, Front;
         long read, total;
         public double Progress { get { long t = Interlocked.Read(ref total); return t == 0 ? 0 : Math.Min(1, Interlocked.Read(ref read) / (double)t); } }
 
@@ -472,44 +480,45 @@ namespace Declutr
         {
             var sizes = all.Where(i => i.Size > 0 && i.Status != Status.Gone).GroupBy(i => i.Size).Where(g => g.Count() > 1).OrderByDescending(g => g.Key).ToList();
             total = sizes.Sum(g => g.Key * g.Count());
-            foreach (var g in sizes)
+            long past = 0; foreach (var g in sizes)
             {
                 // A quick look at the start and end rules most of them out before a full read.
-                var maybe = g.GroupBy(i => store.Hash(i) != null ? "known" : Ends(i)).ToList();
+                var maybe = g.GroupBy(i => store.Hash(i) != null ? "known" : Stop ? null : Ends(i)).ToList(); if (Stop) return;
                 var known = maybe.Where(m => m.Key == "known").SelectMany(m => m).ToList();
                 var rest = maybe.Where(m => m.Key != "known" && m.Key != null).SelectMany(m => (m.Count() > 1 || known.Count > 0) ? m.ToList() : new List<Item>()).ToList();
                 var same = new Dictionary<string, List<Item>>();
                 foreach (var i in known.Concat(rest))
                 {
-                    if (Stop) return;
+                    if (Stop) return; Polite.Work(!Front);
                     string h = store.Hash(i);
                     if (h == null) { h = Full(i); if (h == null) continue; store.SetHash(i, h); }
                     List<Item> l; if (!same.TryGetValue(h, out l)) same[h] = l = new List<Item>();
                     l.Add(i);
                 }
                 foreach (var l in same.Values.Where(x => x.Count > 1))
-                    lock (Groups) Groups.Add(l.OrderBy(i => i.Status == Status.Keep ? 0 : 1).ThenBy(i => i.Written).ThenBy(i => i.Path.Length).ThenBy(i => i.Path).ToList());
-                Interlocked.Exchange(ref read, sizes.TakeWhile(x => x.Key >= g.Key).Sum(x => x.Key * x.Count()));
+                {
+                    var o = l.OrderBy(i => i.Status == Status.Keep ? 0 : 1).ThenBy(i => i.Written).ThenBy(i => i.Path.Length).ThenBy(i => i.Path).ToList(); lock (Groups) Groups.Add(o);
+                }
+                past += g.Key * g.Count(); Interlocked.Exchange(ref read, past);
             }
         }
 
         static FileStream Open(string p, FileOptions o) { return new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 16, o); }
 
-        static string Ends(Item i)
+        string Ends(Item i)
         {
             try
             {
                 using (var f = Open(i.Path, FileOptions.RandomAccess)) using (var sha = new SHA256Cng())
                 {
-                    if (f.Length != i.Size) return null;
+                    Polite.Work(!Front); Polite.Read(f, !Front); if (f.Length != i.Size) return null;
                     var b = new byte[1 << 17]; int n = Fill(f, b, 0, 1 << 16);
                     if (f.Length > 1 << 17) f.Seek(-(1 << 16), SeekOrigin.End);
                     n += Fill(f, b, n, 1 << 16);
                     return Convert.ToBase64String(sha.ComputeHash(b, 0, n));
                 }
             }
-            catch (IOException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
+            catch (Exception) { return null; }      // a file that can't be read is only left out
         }
         static int Fill(Stream f, byte[] b, int at, int want) { int n = 0, r; while (n < want && (r = f.Read(b, at + n, want - n)) > 0) n += r; return n; }
 
@@ -519,14 +528,28 @@ namespace Declutr
             {
                 using (var f = Open(i.Path, FileOptions.SequentialScan)) using (var sha = new SHA256Cng())
                 {
-                    var b = new byte[1 << 20]; int r; long n = 0;
-                    while ((r = f.Read(b, 0, b.Length)) > 0) { if (Stop) return null; sha.TransformBlock(b, 0, r, null, 0); n += r; Interlocked.Add(ref read, r); }
+                    var b = new byte[1 << 20]; int r; long n = 0; bool quiet = !Front; Polite.Read(f, quiet);
+                    while ((r = f.Read(b, 0, b.Length)) > 0) { if (Stop) return null; if (quiet == Front) { quiet = !quiet; Polite.Read(f, quiet); Polite.Work(quiet); } sha.TransformBlock(b, 0, r, null, 0); n += r; Interlocked.Add(ref read, r); }
                     sha.TransformFinalBlock(b, 0, 0);
                     return n == i.Size ? Convert.ToBase64String(sha.Hash) : null;
                 }
             }
-            catch (IOException) { return null; }
-            catch (UnauthorizedAccessException) { return null; }
+            catch (Exception) { return null; }      // a file that can't be read is only left out
+        }
+
+        /// <summary>The groups as they are now: a file may have been kept, moved or cleared since the check. A kept one comes first.</summary>
+        public static List<List<Item>> Now(IEnumerable<List<Item>> groups)
+        {
+            return groups.Select(g => g.Where(i => i.Status != Status.Gone && !i.Missing).OrderBy(i => i.Status == Status.Keep ? 0 : 1).ToList()).Where(g => g.Count > 1).ToList();
+        }
+        /// <summary>Extras, but only while a file that stays is still there unchanged. Looked up on the disk, so ask only when something is about to be binned.</summary>
+        public static List<Item> Sure(List<Item> group)
+        {
+            var ex = Extras(group); return group.Any(i => i.Status != Status.Bin && i.Status != Status.Gone && !ex.Contains(i) && There(i)) ? ex : new List<Item>();
+        }
+        static bool There(Item i)
+        {
+            try { var f = new FileInfo(i.Path); return f.Exists && f.Length == i.Size && Store.Same(f.LastWriteTimeUtc, i.Written); } catch (Exception) { return false; }
         }
 
         /// <summary>What can go: everything but one. If one is already in the Bin, another copy is the one that stays.</summary>
