@@ -58,7 +58,7 @@ extension Dummy {
         try FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
         pdf(dir + "/report 7 pages.pdf", pages: 7); pdf(dir + "/wide deck.pdf", pages: 3, wide: true); pdf(dir + "/secret.pdf", pages: 2, password: "dummy")
         try word(dir + "/letter.docx", parts: 6); try word(dir + "/old letter.doc", parts: 6); try slides(dir + "/talk.pptx", 5)
-        try Data("%PDF-1.4\nnot really".utf8).write(to: URL(fileURLWithPath: dir + "/damaged.pdf")); try Data("PK\u{3}\u{4} not really".utf8).write(to: URL(fileURLWithPath: dir + "/damaged.docx")); try Data([0xD0, 0xCF, 0x11, 0xE0] + [UInt8](repeating: 7, count: 900)).write(to: URL(fileURLWithPath: dir + "/damaged.ppt")); try Data("PK not".utf8).write(to: URL(fileURLWithPath: dir + "/damaged.pptx"))
+        try Data("%PDF-1.4\nnot really".utf8).write(to: URL(fileURLWithPath: dir + "/damaged.pdf")); if let d = FileManager.default.contents(atPath: dir + "/report 7 pages.pdf") { try d.prefix(d.count / 2).write(to: URL(fileURLWithPath: dir + "/damaged, half a download.pdf")) }; try Data("PK\u{3}\u{4} not really".utf8).write(to: URL(fileURLWithPath: dir + "/damaged.docx")); try Data([0xD0, 0xCF, 0x11, 0xE0] + [UInt8](repeating: 7, count: 900)).write(to: URL(fileURLWithPath: dir + "/damaged.ppt")); try Data("PK not".utf8).write(to: URL(fileURLWithPath: dir + "/damaged.pptx"))
         try Data(repeating: 1, count: 162).write(to: URL(fileURLWithPath: dir + "/~$letter.docx"))
     }
 }

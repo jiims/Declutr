@@ -5,7 +5,7 @@ import SwiftUI
 @main enum Main {
     @MainActor static func main() {
         // A folder can be given on the command line, and another place for the choices, which the tests use.
-        Disk.neverDownload()
+        Disk.neverDownload(); let a = CommandLine.arguments; if a.count == 3, a[1] == Papers.trying { Papers.tryOne(a[2]) }
         let app = NSApplication.shared, me = Delegate(); app.delegate = me; app.setActivationPolicy(.regular); withExtendedLifetime(me) { app.run() }
     }
 }

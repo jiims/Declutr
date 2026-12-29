@@ -6,7 +6,7 @@ import Testing
 @Suite struct Papers {
     let y = Yard()
     @Test func areFoundButNotWordsOwnTemporaryFiles() throws {
-        try Dummy.papers(y.root); let i = y.scan(Store(dir: y.data)); #expect(i.count == 10); #expect(i.allSatisfy { $0.document }); #expect(!i.contains { $0.name.hasPrefix("~$") })
+        try Dummy.papers(y.root); let i = y.scan(Store(dir: y.data)); #expect(i.count == 11); #expect(i.allSatisfy { $0.document }); #expect(!i.contains { $0.name.hasPrefix("~$") })
         #expect(Set(i.map { Media.badge($0.path) }) == ["PDF", "Word", "PPT"])
     }
     @Test func slidesAreCounted() throws { let p = y.root + "/a.pptx"; try Dummy.slides(p, 12); #expect(Office.slides(p) == 12); let b = y.make("b.pptx", "PK not"); #expect(Office.slides(b) == nil) }
