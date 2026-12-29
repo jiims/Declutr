@@ -1,0 +1,81 @@
+#if TOUR
+// Only in the test build (build.sh --tour): walks through the app on a folder of dummy files, and writes down what it finds.
+import AppKit
+import DeclutrCore
+import SwiftUI
+
+@MainActor enum Tour {
+    /// The test window stays in the background, where the first click would only wake it.
+    final class Host: NSHostingView<RootView> { override func acceptsFirstMouse(for e: NSEvent?) -> Bool { true } }
+    static var out = "", d: Delegate!, lines: [String] = [], bad = 0
+    static var app: AppModel { d.model }
+    static func start(_ me: Delegate) {
+        guard let o = ProcessInfo.processInfo.environment["DECLUTR_TOUR"], ProcessInfo.processInfo.environment["DECLUTR_DATA"] != nil else { print("needs DECLUTR_TOUR and DECLUTR_DATA"); exit(2) }
+        out = o; d = me; try? FileManager.default.createDirectory(atPath: o, withIntermediateDirectories: true)
+        Task { await run(); note(bad == 0 ? "ALL GOOD" : "\(bad) WRONG"); try? lines.joined(separator: "\n").write(toFile: out + "/tour.txt", atomically: true, encoding: .utf8); NSApp.terminate(nil) }
+    }
+    static func note(_ s: String) { lines.append(s); print(s); fflush(stdout) }
+    static func check(_ ok: Bool, _ s: String) { if !ok { bad += 1 }; note((ok ? "ok     " : "WRONG  ") + s) }
+    static func rest(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+    static func until(_ s: Double = 10, _ f: () -> Bool) async -> Bool { let end = Date() + s; while Date() < end { if f() { return true }; await rest(0.05) }; return f() }
+
+    /// The window as the screen shows it, videos too. The Mac lets an app picture its own windows without asking.
+    typealias Shot = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    static func shot(_ name: String) async {
+        await rest(0.6); guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGWindowListCreateImage"), let i = unsafeBitCast(f, to: Shot.self)(.null, 8, UInt32(d.window.windowNumber), 1)?.takeRetainedValue() else { own(name); return }
+        save(NSBitmapImageRep(cgImage: i), name)
+    }
+    static func own(_ name: String) { let v = d.window.contentView!, r = v.bitmapImageRepForCachingDisplay(in: v.bounds)!; v.cacheDisplay(in: v.bounds, to: r); save(r, name + " (drawn)") }
+    static func save(_ r: NSBitmapImageRep, _ n: String) { try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: out + "/" + n + ".png")) }
+
+    /// A real key press, through the same way in as the keyboard.
+    static func key(_ code: UInt16, _ s: String = "", _ f: NSEvent.ModifierFlags = []) { if let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: f, timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: d.window.windowNumber, context: nil, characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code) { NSApp.sendEvent(e) } }
+    static func mouse(_ from: CGPoint, _ to: CGPoint, steps: Int = 8, hold: String? = nil) async {
+        func send(_ t: NSEvent.EventType, _ p: CGPoint) { if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: d.window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { NSApp.sendEvent(e) } }
+        send(.leftMouseDown, from); for n in 1...steps { await rest(0.02); send(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * Double(n) / Double(steps), y: from.y + (to.y - from.y) * Double(n) / Double(steps))) }
+        if let hold { await shot(hold) }; send(.leftMouseUp, to); await rest(0.4)
+    }
+
+    static func run() async {
+        check(await until(20) { app.scan.done && app.snap.count > 0 }, "scan done: \(app.snap.count) files"); check(Look.haveLetters, "Host Grotesk loaded")
+        check(!app.snap.contains { $0.path.contains(".photoslibrary") }, "photo library skipped")
+        await rest(1.5); await shot("01 start"); await swiping(); await lists()
+    }
+
+    static func swiping() async {
+        app.swipe("Biggest first") { _ in true }; let deck = app.deck!; await rest(0.8); await shot("02 swipe photo")
+        let a = deck.current!; key(123); await rest(0.5); check(a.status == .bin && deck.pos == 1, "left arrow bins " + a.name)
+        let b = deck.current!; key(124); await rest(0.5); check(b.status == .keep, "right arrow keeps"); let c = deck.current!; key(126); await rest(0.5); check(c.status == .later, "up arrow saves for later")
+        key(125); await rest(0.5); check(c.status == .none && deck.current == c, "down arrow undoes"); key(6, "z", .command); await rest(0.5); check(b.status == .none && deck.current == b, "command Z undoes")
+        let mid = CGPoint(x: d.window.contentView!.bounds.midX, y: d.window.contentView!.bounds.midY + 60)
+        await mouse(mid, CGPoint(x: mid.x + 60, y: mid.y - 8)); check(deck.current == b && b.status == .none, "a short drag goes back")
+        await mouse(mid, CGPoint(x: mid.x - 260, y: mid.y - 10), hold: "03 dragging left"); check(b.status == .bin, "dragging left bins"); await rest(0.3)
+        let e = deck.current!; await mouse(mid, CGPoint(x: mid.x + 10, y: mid.y + 240)); check(e.status == .later, "dragging up saves for later")
+        app.back(); app.swipe("Videos") { $0.video && !$0.path.contains("Broken") }; let v = app.deck!
+        for n in 0..<4 {
+            guard let i = v.current else { break }; let on = await until { v.now?.player?.running == true && (v.now?.player?.at ?? 0) > 0.4 }; check(on, "plays " + i.name + " \(v.now?.player.map { "\(Int($0.size.width))x\(Int($0.size.height)), \(Say.time($0.length))" } ?? "")")
+            if n < 2 { await shot("04 video \(n + 1)") }
+            if n == 0, let p = v.now?.player { let was = p.length * 0.5; p.scrub(was); await rest(0.3); p.release(); check(await until { abs(p.at - was) < 1 && p.running }, "timeline jumps to the middle and plays on"); key(49); await rest(0.3); check(!p.running, "space pauses"); key(49); check(await until { p.running }, "space plays"); key(46, "m"); check(p.muted && app.settings.muted, "M turns the sound off"); key(46, "m"); check(!p.muted, "M turns it on")
+                await mouse(mid, CGPoint(x: mid.x + 90, y: mid.y - 6), hold: "05 dragging a video") }
+            key(124); await rest(0.4)
+        }
+        app.back(); app.swipe("GIF") { $0.gif }; let g = app.deck!; check(await until { g.now?.picture != nil }, "GIF shows"); let one = g.now?.picture; check(await until { g.now?.picture !== one }, "GIF moves"); await shot("06 gif"); app.back()
+        app.swipe("Broken") { $0.path.contains("Broken") }; await rest(1.2); check(app.deck?.now?.failed == true, "damaged photo: " + (app.deck?.now?.note ?? "")); await shot("07 broken"); key(124); await rest(1.2); check(app.deck?.now?.failed == true, "damaged video: " + (app.deck?.now?.note ?? "")); app.back()
+        // The Move key, and back.
+        let to = (app.roots.chosen[0] as NSString).deletingLastPathComponent + "/moved here"; try? FileManager.default.createDirectory(atPath: to, withIntermediateDirectories: true); app.settings.moveTo = to
+        app.swipe("Move") { $0.name == "lake.png" }; await rest(0.5); if let i = app.deck?.current { key(3, "f"); check(await until { Disk.exists(to + "/" + i.name) && !Disk.exists(i.path) }, "F moves it to the folder"); await rest(0.3); key(125); check(await until { Disk.exists(i.path) && !Disk.exists(to + "/" + i.name) }, "undo brings it back") }; app.back()
+        app.showBin(); await shot("08 bin"); let n = app.binned().n; check(n == 2, "2 files in the Bin (\(n))")
+        app.confirm("Empty the Bin?", Say.files(n) + " will go to the Mac Trash. You can still get them back from there. The space is free once you empty that too.", "Empty the Bin") {}; await shot("09 question"); app.ask = nil
+        let list = app.binnedItems(), real = Files.toTrash; var trashed: [URL] = []; Files.toTrash = { let u = try real($0); if let u { trashed.append(u) }; return u }; app.empty(list, toFolder: false)
+        check(await until { app.busyText == nil }, "emptying ends"); check(trashed.count == 2 && list.allSatisfy { !Disk.exists($0.path) } && trashed.allSatisfy { Disk.exists($0.path) }, "both are in the Mac Trash"); Files.toTrash = real; await shot("10 emptied"); app.home()
+    }
+
+    static func lists() async {
+        app.go(.groups(months: true)); await shot("11 months"); app.back(); app.go(.groups(months: false)); await shot("12 folders")
+        app.go(.browse(Browse(app, "Everything") { _ in true })); await rest(0.8); await shot("13 grid"); let b = app.page.browse!; key(124); key(124); key(125); check(b.at != nil, "arrow keys choose in the grid"); b.resize(330); await rest(0.8); await shot("14 grid, large pictures"); b.resize(170)
+        key(36); await rest(0.8); check(app.large != nil, "Return opens it large"); await shot("15 large"); key(124); await rest(0.6); key(53); await rest(0.3); check(app.large == nil && app.page.browse === b, "Escape goes back to the grid")
+        app.back(); app.back(); app.go(.settings); await shot("16 settings"); app.listening = .bin; key(0, "a"); check(app.settings.keys[.bin] == "A", "a key can be changed"); app.settings.keys = Settings.defaults
+        app.settings.theme = "dark"; app.look(); await shot("17 settings, dark"); app.back(); await shot("18 start, dark"); app.settings.theme = "light"; app.look(); app.go(.places); await shot("19 your folders"); app.back()
+    }
+}
+#endif
