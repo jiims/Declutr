@@ -24,6 +24,11 @@ namespace Declutr
         public Status Status;
         public bool Missing;
         public string Problem;        // why the last "Empty Bin" left it here
+        public string Paper;          // "PDF", "Word" or "PPT" for a document, otherwise null
+        public volatile int Pages;    // of a document, once it has been opened. 0: not known yet
+        public volatile string Why;   // why its pages can't be shown
+        public volatile bool Plain;   // only its text can be shown
+        public bool Photo { get { return !Video && Paper == null; } }
         public bool Gif { get { return Path.EndsWith(".gif", StringComparison.OrdinalIgnoreCase); } }
         public string Name { get { return System.IO.Path.GetFileName(Path); } }
         public string Folder { get { return System.IO.Path.GetDirectoryName(Path); } }
@@ -39,6 +44,12 @@ namespace Declutr
 
         public static bool IsPhoto(string path) { return Photos.Contains(Path.GetExtension(path)); }
         public static bool IsVideo(string path) { return Videos.Contains(Path.GetExtension(path)); }
+        /// <summary>The kind of document, or null for anything else. Office's own notes about an open file start with ~$ and don't count.</summary>
+        public static string Paper(string path)
+        {
+            switch (Path.GetExtension(path).ToLowerInvariant()) { case ".pdf": return "PDF"; case ".doc": case ".docx": return Path.GetFileName(path).StartsWith("~$") ? null : "Word"; case ".ppt": case ".pptx": return Path.GetFileName(path).StartsWith("~$") ? null : "PPT"; }
+            return null;
+        }
         public static bool NeedsShell(string path) { return ShellDraws.Contains(Path.GetExtension(path)); }
 
         /// <summary>Why Windows couldn't play this video, as far as a quick look inside can tell.</summary>
@@ -219,20 +230,20 @@ namespace Declutr
             lock (gate) { n = 0; bytes = 0; foreach (var r in rows.Values) if (r.S == Status.Bin) { n++; bytes += r.Size; } }
         }
 
-        /// <summary>What waits in the Bin from outside this folder, as far as it is still there unchanged. "away" counts files on a drive that isn't connected.</summary>
-        public List<Item> Elsewhere(string root, IEnumerable<string> skip, out int away)
+        /// <summary>What waits in the Bin from outside the open folders, as far as it is still there unchanged. "away" counts files on a drive that isn't connected.</summary>
+        public List<Item> Elsewhere(IEnumerable<string> roots, IEnumerable<string> skip, out int away)
         {
             List<Event> all; lock (gate) all = rows.Values.Where(r => r.S == Status.Bin).ToList();
-            string r0 = root.TrimEnd('\\') + "\\"; var names = new HashSet<string>(skip, StringComparer.OrdinalIgnoreCase); var drives = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); var found = new List<Item>(); away = 0;
+            var open = roots.Select(r => r.TrimEnd('\\') + "\\").ToList(); var names = new HashSet<string>(skip, StringComparer.OrdinalIgnoreCase); var drives = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase); var found = new List<Item>(); away = 0;
             foreach (var e in all)
             {
-                if (e.Path.StartsWith(r0, StringComparison.OrdinalIgnoreCase)) continue;      // the scan finds these
+                if (open.Any(r => e.Path.StartsWith(r, StringComparison.OrdinalIgnoreCase))) continue;      // the scan finds these
                 try
                 {
                     string drive = Path.GetPathRoot(e.Path); bool there; if (!drives.TryGetValue(drive, out there)) drives[drive] = there = Directory.Exists(drive); if (!there) { away++; continue; }
                     bool left = false; for (string d = Path.GetDirectoryName(e.Path); d != null && !left; d = Path.GetDirectoryName(d)) left = names.Contains(d.TrimEnd('\\')) || names.Contains(Path.GetFileName(d)); if (left) continue;
                     var f = new FileInfo(e.Path); if (!f.Exists || f.Length != e.Size || !Same(f.LastWriteTimeUtc, e.Written) || Scanner.IsCloud(f.Attributes)) continue;
-                    var i = new Item { Path = e.Path, Size = f.Length, Written = f.LastWriteTimeUtc, Video = Media.IsVideo(e.Path), Status = Status.Bin }; i.Taken = Media.DateOf(i.Name, i.Written.ToLocalTime()); i.Screenshot = !i.Video && Media.IsScreenshot(e.Path); found.Add(i);
+                    var i = new Item { Path = e.Path, Size = f.Length, Written = f.LastWriteTimeUtc, Video = Media.IsVideo(e.Path), Paper = Media.Paper(e.Path), Status = Status.Bin }; i.Taken = Media.DateOf(i.Name, i.Written.ToLocalTime()); i.Screenshot = i.Photo && Media.IsScreenshot(e.Path); found.Add(i);
                 }
                 catch (IOException) { } catch (UnauthorizedAccessException) { } catch (ArgumentException) { } catch (System.Security.SecurityException) { }
             }
@@ -305,7 +316,8 @@ namespace Declutr
             { Act.Play, Key.Space }, { Act.Mute, Key.M }, { Act.Open, Key.Enter }, { Act.Show, Key.E }, { Act.Move, Key.F } };
 
         public Dictionary<Act, Key> Keys = new Dictionary<Act, Key>(Defaults);
-        public string Folder = "", Theme = "system", LastVersion = "", MoveTo = "";
+        public string Folder = ""; public List<string> Also = new List<string>();      // Also: folders that are open together with that one
+        public bool Welcomed; public string Theme = "system", LastVersion = "", MoveTo = "";
         public bool Muted = false, AutoPlay = true, Updates = true, FullSize = false; public int GridSize = 170, Volume = 80;      // Volume is 1 to 100; silence is Muted, so that the level comes back
         public List<string> Skip = new List<string>();
         readonly string file;
@@ -321,11 +333,13 @@ namespace Declutr
                 string k = line.Substring(0, eq).Trim(), v = line.Substring(eq + 1).Trim();
                 Act a; Key key;
                 if (k == "folder") Folder = v;
+                else if (k == "also") { if (v != "") Also.Add(v); }
+                else if (k == "welcomed") Welcomed = v == "yes";
                 else if (k == "theme") Theme = v;
                 else if (k == "muted") Muted = v == "yes";
                 else if (k == "autoplay") AutoPlay = v == "yes";
                 else if (k == "updates") Updates = v == "yes";
-                else if (k == "version") LastVersion = v;
+                else if (k == "version") { LastVersion = v; if (v != "") Welcomed = true; }
                 else if (k == "moveto") MoveTo = v;
                 else if (k == "fullsize") FullSize = v == "yes";
                 else if (k == "gridsize") { int n; if (int.TryParse(v, out n)) GridSize = Math.Max(90, Math.Min(420, n)); }
@@ -340,8 +354,8 @@ namespace Declutr
 
         public void Save()
         {
-            var o = new List<string> { "folder=" + Folder, "theme=" + Theme, "muted=" + (Muted ? "yes" : "no"), "autoplay=" + (AutoPlay ? "yes" : "no"), "updates=" + (Updates ? "yes" : "no"), "version=" + LastVersion, "moveto=" + MoveTo, "fullsize=" + (FullSize ? "yes" : "no"), "gridsize=" + GridSize, "volume=" + Volume };
-            o.AddRange(Skip.Select(s => "skip=" + s));
+            var o = new List<string> { "folder=" + Folder, "welcomed=" + (Welcomed ? "yes" : "no"), "theme=" + Theme, "muted=" + (Muted ? "yes" : "no"), "autoplay=" + (AutoPlay ? "yes" : "no"), "updates=" + (Updates ? "yes" : "no"), "version=" + LastVersion, "moveto=" + MoveTo, "fullsize=" + (FullSize ? "yes" : "no"), "gridsize=" + GridSize, "volume=" + Volume };
+            o.AddRange(Also.Select(s => "also=" + s)); o.AddRange(Skip.Select(s => "skip=" + s));
             o.AddRange(Keys.Select(k => "key." + k.Key + "=" + k.Value));
             File.WriteAllLines(file, o, new UTF8Encoding(false));
         }
@@ -369,7 +383,7 @@ namespace Declutr
         public bool Mirrored { get { return Keys[Act.Keep] == Key.Left && Keys[Act.Bin] == Key.Right; } }
     }
 
-    /// <summary>Walks a folder in the background. Items can be used while it is still going.</summary>
+    /// <summary>Walks one or more folders in the background. Items can be used while it is still going.</summary>
     class Scanner
     {
         public const string PileName = "_Swiped to delete";
@@ -378,10 +392,18 @@ namespace Declutr
         volatile bool stop, done;
         public bool Done { get { return done; } }
         public volatile int Unreadable, Online;
-        public readonly string Root;
+        public readonly string Root; public readonly string[] Roots;      // Root: the first one, or nothing
         Thread thread;
 
-        public Scanner(string root) { Root = root; }
+        public Scanner(params string[] roots) { Roots = roots.Where(r => r != "").ToArray(); Root = Roots.Length == 0 ? "" : Roots[0]; }
+        /// <summary>The open folder that this is in, or null.</summary>
+        public string RootOf(string path) { return Roots.FirstOrDefault(r => Within(path, r)); }
+        static bool Within(string path, string root) { root = root.TrimEnd('\\'); return path.StartsWith(root + "\\", StringComparison.OrdinalIgnoreCase) || string.Equals(path.TrimEnd('\\'), root, StringComparison.OrdinalIgnoreCase); }
+        /// <summary>Full paths, without the folders that are inside another one, so no file comes up twice.</summary>
+        public static List<string> Tidy(IEnumerable<string> folders)
+        {
+            var all = folders.Select(f => Path.GetFullPath(f)).ToList(); var o = new List<string>(); for (int n = 0; n < all.Count; n++) if (!all.Where((f, k) => k != n && Within(all[n], f) && (k < n || !Within(f, all[n]))).Any()) o.Add(all[n]); return o;
+        }
 
         public void Start(Store store, IEnumerable<string> skip)
         {
@@ -396,7 +418,7 @@ namespace Declutr
 
         void Walk(Store store, HashSet<string> skip)
         {
-            var todo = new Stack<DirectoryInfo>(); todo.Push(new DirectoryInfo(Root));
+            var todo = new Stack<DirectoryInfo>(); foreach (string r in Roots.Reverse()) todo.Push(new DirectoryInfo(r));
             var found = new List<Item>();
             while (todo.Count > 0 && !stop)
             {
@@ -415,14 +437,14 @@ namespace Declutr
                                 if (!hidden && !link && sub.Name != PileName && !skip.Contains(sub.Name) && !skip.Contains(sub.FullName.TrimEnd('\\'))) todo.Push(sub);
                                 continue;
                             }
-                            string path = e.FullName; bool video = Media.IsVideo(path);
-                            if (!video && !Media.IsPhoto(path)) continue;
+                            string path = e.FullName, paper = Media.Paper(path); bool video = Media.IsVideo(path);
+                            if (!video && paper == null && !Media.IsPhoto(path)) continue;
                             if ((at & (FileAttributes.Hidden | FileAttributes.System)) != 0 || e.Name.StartsWith("._")) continue;
                             if (IsCloud(at)) { Online++; continue; }     // opening it would download it
                             var f = (FileInfo)e;
-                            var i = new Item { Path = path, Size = f.Length, Written = f.LastWriteTimeUtc, Video = video };
+                            var i = new Item { Path = path, Size = f.Length, Written = f.LastWriteTimeUtc, Video = video, Paper = paper };
                             i.Taken = Media.DateOf(e.Name, i.Written.ToLocalTime());
-                            i.Screenshot = !video && Media.IsScreenshot(path);
+                            i.Screenshot = i.Photo && Media.IsScreenshot(path);
                             i.Status = store.Of(i);
                             found.Add(i);
                         }

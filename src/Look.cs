@@ -13,7 +13,7 @@ namespace Declutr
         public static Brush Back, Panel, Text, Soft, Strong, OnStrong, Bar, Hair, MarkBin, MarkMove, MarkLater, MarkKeep, MarkOne;      // Mark: chart colours, checked for colour-blind readers in both looks
         // Tiles stay pastel in the dark too, always with dark text on them.
         public static readonly Brush Ink = B("#17181C"), InkSoft = B("#4A4C55"), White = B("#FFFFFF");
-        public static readonly Brush Yellow = B("#FFE08A"), Blue = B("#BFE0F7"), CloseRed = B("#C42B1C"), Lilac = B("#D9CCF8"), Pink = B("#F9C0CD"), Green = B("#B9E8CA");
+        public static readonly Brush Yellow = B("#FFE08A"), Blue = B("#BFE0F7"), CloseRed = B("#C42B1C"), Lilac = B("#D9CCF8"), Pink = B("#F9C0CD"), Green = B("#B9E8CA"), Peach = B("#FBCFB0");
         static Brush B(string c) { var b = (SolidColorBrush)new BrushConverter().ConvertFrom(c); b.Freeze(); return b; }
 
         public static bool Dark { get; private set; }

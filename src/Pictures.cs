@@ -14,8 +14,8 @@ namespace Declutr
 {
     class Pictures
     {
-        class Job { public Item Item; public int Size; public Action<BitmapSource> Then; public Func<bool> Wanted; }
-        readonly LinkedList<Job> jobs = new LinkedList<Job>();
+        class Job { public Item Item; public int Size, Page; public Action<BitmapSource> Then; public Func<bool> Wanted; }
+        readonly LinkedList<Job> jobs = new LinkedList<Job>(), papers = new LinkedList<Job>();      // documents have their own threads: drawing one can take a second, and photos mustn't wait for it
         readonly Dictionary<string, LinkedListNode<KeyValuePair<string, BitmapSource>>> cache = new Dictionary<string, LinkedListNode<KeyValuePair<string, BitmapSource>>>();
         readonly LinkedList<KeyValuePair<string, BitmapSource>> recent = new LinkedList<KeyValuePair<string, BitmapSource>>();
         long cached; const long CacheLimit = 250L << 20;
@@ -25,18 +25,21 @@ namespace Declutr
         public Pictures(Dispatcher d)
         {
             ui = d;
-            for (int n = Math.Max(3, Math.Min(6, Environment.ProcessorCount / 2)); n > 0; n--) { var t = new Thread(Work); t.IsBackground = true; t.Priority = ThreadPriority.BelowNormal; t.SetApartmentState(ApartmentState.STA); t.Start(); }
+            for (int n = Math.Max(3, Math.Min(6, Environment.ProcessorCount / 2)); n > 0; n--) Start(jobs, 0);
+            for (int n = 0; n < 2; n++) Start(papers, 16 << 20);
         }
 
-        static string Id(Item i, int size) { return size + "|" + i.Written.Ticks + "|" + i.Path; }
+        void Start(LinkedList<Job> from, int stack) { var t = new Thread(() => Work(from), stack); t.IsBackground = true; t.Priority = ThreadPriority.BelowNormal; t.SetApartmentState(ApartmentState.STA); t.Start(); }
+
+        static string Id(Item i, int size, int page) { return size + "|" + page + "|" + i.Written.Ticks + "|" + i.Path; }
 
         /// <summary>The newest request goes first. "wanted" lets a row or card that has left the screen drop out.</summary>
-        public void Get(Item i, int size, Action<BitmapSource> then, Func<bool> wanted, bool last = false)
+        public void Get(Item i, int size, Action<BitmapSource> then, Func<bool> wanted, bool last = false, int page = 0)
         {
-            BitmapSource hit = Cached(Id(i, size));
+            BitmapSource hit = Cached(Id(i, size, page));
             if (hit != null) { then(hit); return; }
-            var j = new Job { Item = i, Size = size, Then = then, Wanted = wanted };
-            lock (jobs) { if (last) jobs.AddLast(j); else jobs.AddFirst(j); Monitor.Pulse(jobs); }
+            var j = new Job { Item = i, Size = size, Page = page, Then = then, Wanted = wanted }; var to = i.Paper != null ? papers : jobs;
+            lock (to) { if (last) to.AddLast(j); else to.AddFirst(j); Monitor.Pulse(to); }
         }
 
         BitmapSource Cached(string id)
@@ -50,7 +53,7 @@ namespace Declutr
         }
         static long Weight(BitmapSource b) { return b.PixelWidth * 4L * b.PixelHeight; }
 
-        void Work()
+        void Work(LinkedList<Job> jobs)
         {
             while (true)
             {
@@ -60,12 +63,12 @@ namespace Declutr
                 try
                 {
                     if (!j.Wanted()) continue;
-                    string id = Id(j.Item, j.Size);
+                    string id = Id(j.Item, j.Size, j.Page);
                     b = Cached(id);
                     if (b == null)
                     {
                         if (!File.Exists(j.Item.Path)) j.Item.Missing = true;
-                        else b = j.Size > Thumb && !j.Item.Video && !Media.NeedsShell(j.Item.Path) ? Large(j.Item.Path, j.Size) ?? Shell(j.Item.Path, j.Size) : Shell(j.Item.Path, j.Size);
+                        else b = j.Item.Paper != null ? Paper.Page(j.Item, j.Page, j.Size) : j.Size > Thumb && !j.Item.Video && !Media.NeedsShell(j.Item.Path) ? Large(j.Item.Path, j.Size) ?? Shell(j.Item.Path, j.Size) : Shell(j.Item.Path, j.Size);
                         if (b != null) lock (cache) if (!cache.ContainsKey(id))
                         {
                             cache[id] = recent.AddFirst(new KeyValuePair<string, BitmapSource>(id, b)); cached += Weight(b);
@@ -139,7 +142,7 @@ namespace Declutr
 
     static class FolderPicker
     {
-        public static string Ask(Window owner, string start, string title = "Choose a folder with photos and videos")
+        public static string Ask(Window owner, string start, string title = "Choose a folder")
         {
             var d = (IFileOpenDialog)new FileOpenDialog();
             try

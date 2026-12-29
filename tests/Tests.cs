@@ -28,7 +28,7 @@ namespace Declutr
             var t = System.Diagnostics.Stopwatch.StartNew(); var st = new Store(Path.Combine(data, "speed")); var all = ScanAll(root, st); Console.WriteLine("      scanned " + all.Count + " in " + t.ElapsedMilliseconds + " ms");
             foreach (var i in all) st.Set(i, Status.Keep); st.Dispose(); t.Restart(); st = new Store(Path.Combine(data, "speed")); Console.WriteLine("      read back " + st.Since(DateTime.MinValue).Swipes + " choices in " + t.ElapsedMilliseconds + " ms"); st.Dispose();
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var w = new MainWindow(Path.Combine(data, "speedui"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Show(); w.Open(root);
+            var w = new MainWindow(Path.Combine(data, "speedui"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Welcomed = true; w.Show(); w.Open(root);
             while (!w.Scan.Done || w.Items().Count() < all.Count) Pump(100);
             t.Restart(); w.Home(); Pump(1); long home = t.ElapsedMilliseconds; t.Restart(); var d = Start(w, i => true, "All"); Pump(1); long deck = t.ElapsedMilliseconds; t.Restart(); for (int n = 0; n < 50; n++) { d.Press(n % 2 == 0 ? Key.Left : Key.Right, false, false); Pump(1); } long swipe = t.ElapsedMilliseconds / 50;
             Console.WriteLine("      start page " + home + " ms, swipe page " + deck + " ms, each swipe " + swipe + " ms"); Is(home < 1500 && deck < 1500 && swipe < 100, "stays quick with " + all.Count + " files");
@@ -41,7 +41,7 @@ namespace Declutr
         {
             var big = new byte[1 << 20]; new Random(5).NextBytes(big); string films = Path.Combine(root, "Films"); Directory.CreateDirectory(films); for (int n = 0; n < 4; n++) using (var f = File.Create(Path.Combine(films, "film " + n + ".mp4"))) for (int k = 0; k < 400; k++) f.Write(big, 0, big.Length);
             using (var f = new FileStream(Path.Combine(films, "film 0.mp4"), FileMode.Open)) Is(Polite.Read(f, true) && Polite.Read(f, false), "Windows takes the wish to read politely");
-            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var w = new MainWindow(Path.Combine(data, "ahead"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Show(); w.Open(root);
+            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var w = new MainWindow(Path.Combine(data, "ahead"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Welcomed = true; w.Show(); w.Open(root);
             while (w.Copies == null) Pump(10); Is(w.Similar != null, "opening a folder starts both checks"); int during = 0; double worst = 0, sum = 0; var t = new System.Diagnostics.Stopwatch();
             var d = Start(w, i => !i.Video, "Photos"); Func<double> swipe = () => { t.Restart(); d.Press(Key.Right, false, false); while (d.Showing == null || d.Showing.Shown == null) { Pump(5); if (t.ElapsedMilliseconds > 5000) break; } return t.ElapsedMilliseconds; }; swipe();
             while (!w.Similar.Done && during < 40) { double ms = swipe(); if (w.Similar.Done) break; during++; sum += ms; worst = Math.Max(worst, ms); Pump(150); }
@@ -64,7 +64,7 @@ namespace Declutr
         static int Full(string root, string data)
         {
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var w = new MainWindow(Path.Combine(data, "full"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Show(); w.Open(root); while (!w.Scan.Done) Pump(50); Pump(800);
+            var w = new MainWindow(Path.Combine(data, "full"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Welcomed = true; w.Show(); w.Open(root); while (!w.Scan.Done) Pump(50); Pump(800);
             var all = w.Items().ToList(); int n = 0; foreach (var i in all) if (n++ % 10 != 0) w.Store.Set(i, Status.Bin); Func<int> built = () => All<System.Windows.Controls.Button>(w).Count(b => b.Content is System.Windows.Controls.TextBlock && ((System.Windows.Controls.TextBlock)b.Content).Text == "Take back");
             Stall("open the Bin with " + (all.Count - all.Count / 10) + " files", () => { w.ShowBin(); Pump(30); }); int rows = built(); Console.WriteLine("      rows built: " + rows); Is(rows > 0 && rows < 60, "the Bin builds only the rows you can see");
             var v = All<System.Windows.Controls.ScrollViewer>(w).First(x => x.ScrollableHeight > 0);
@@ -78,7 +78,7 @@ namespace Declutr
         static int BinPage(string root, string data)
         {
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; Func<string, string> at = f => Path.Combine(root, f);
-            var w = new MainWindow(Path.Combine(data, "bin"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Paint(); w.Show();
+            var w = new MainWindow(Path.Combine(data, "bin"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Paint(); w.Settings.Welcomed = true; w.Show();
             Func<int> rows = () => All<System.Windows.Controls.Button>(w).Count(b => b.Content is System.Windows.Controls.TextBlock && ((System.Windows.Controls.TextBlock)b.Content).Text == "Take back"); Func<string, bool> says = x => All<System.Windows.Controls.TextBlock>(w).Any(t => t.Text.Contains(x));
             w.Open(at("Trips")); Pump(1000); var trips = w.Items().ToList(); foreach (var i in trips) w.Store.Set(i, Status.Bin);
             w.Open(at("Burst")); Pump(1000); var burst = w.Items().Take(2).ToList(); foreach (var i in burst) w.Store.Set(i, Status.Bin); w.Home(); Pump(200);
@@ -110,7 +110,7 @@ namespace Declutr
             Func<string, byte[], string> why = (n, b) => { string f = Path.Combine(root, n); File.WriteAllBytes(f, b); string x = Media.WhyNot(f); File.Delete(f); return x; }; Func<string, byte[]> moov = c => new byte[] { 0, 0, 0, 16 }.Concat(System.Text.Encoding.ASCII.GetBytes("moov0000" + c)).ToArray();
             Is(why("a.mp4", moov("av01")).Contains("AV1 Video Extension") && why("a.mp4", moov("hvc1")).Contains("HEVC Video Extensions") && why("a.mp4", moov("mp4v")).Contains("this type of video") && why("a.mp4", new byte[900]).Contains("damaged") && why("a.mkv", new byte[900]).Contains("damaged") && why("a.mp4", new byte[0]).Contains("damaged"), "says what is missing or that a video is damaged");
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var w = new MainWindow(Path.Combine(data, "time"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Paint(); w.Show(); w.Open(root); Pump(800);
+            var w = new MainWindow(Path.Combine(data, "time"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Paint(); w.Settings.Welcomed = true; w.Show(); w.Open(root); Pump(800);
             Func<Line, double, Point> at = (l, part) => new Point(l.Track.Thumb.ActualWidth / 2 + part * (l.Track.ActualWidth - l.Track.Thumb.ActualWidth), 5);
             Action<string, PlayerBar, Func<Card>, Action> check = (what, bar, card, pause) =>
             {
@@ -140,7 +140,7 @@ namespace Declutr
         {
             for (int k = 0; k < 40; k++) { string dir = Path.Combine(root, "folder " + k.ToString("00")); Directory.CreateDirectory(dir); for (int n = 0; n < 60; n++) File.WriteAllBytes(Path.Combine(dir, k + "-" + n + ".jpg"), new byte[5000 - k * 60 + n]); }
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var w = new MainWindow(Path.Combine(data, "back"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Paint(); w.Show(); w.Open(root); Pump(1500);
+            var w = new MainWindow(Path.Combine(data, "back"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Paint(); w.Settings.Welcomed = true; w.Show(); w.Open(root); Pump(1500);
             Func<string, bool> says = x => All<System.Windows.Controls.TextBlock>(w).Any(t => t.IsVisible && t.Text.Contains(x)); Func<System.Windows.Controls.ScrollViewer> list = () => All<System.Windows.Controls.ScrollViewer>(w).First(v => v.ScrollableHeight > 0);
             Press(w, "Folders"); Pump(300); double y = list().ScrollableHeight * 0.6; list().ScrollToVerticalOffset(y); Pump(300); y = list().VerticalOffset;
             var row = All<System.Windows.Controls.TextBlock>(w).First(t => t.Text.StartsWith("folder ") && t.TranslatePoint(new Point(0, 0), w).Y > 250); string name = row.Text; var strip = (DependencyObject)row; while (!(strip is System.Windows.Controls.DockPanel)) strip = VisualTreeHelper.GetParent(strip);
@@ -157,7 +157,7 @@ namespace Declutr
         static int TrimPage(string root, string data)
         {
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; Is(Log.All[0][0] == App.Version, "the update log knows this version");
-            var w = new MainWindow(Path.Combine(data, "trim"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Paint(); w.Show(); w.Open(root); while (!w.Scan.Done) Pump(50); Pump(800);
+            var w = new MainWindow(Path.Combine(data, "trim"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Paint(); w.Settings.Welcomed = true; w.Show(); w.Open(root); while (!w.Scan.Done) Pump(50); Pump(800);
             Func<string, string> at = n => Path.Combine(root, n); Action<string> until = what => { for (int n = 0; w.TrimRange != null && !All<System.Windows.Controls.TextBlock>(w).Any(x => x.Text.Contains(what)); n++) { if (n > 200) throw new Exception("Waited too long for: " + what); Pump(30); } }; Action ready = () => { for (int n = 0; w.TrimCard == null || w.TrimCard.Player == null || w.TrimCard.Player.W == 0; n++) { if (n > 200) throw new Exception("The trim page has no video"); Pump(30); } Pump(150); };
             Func<string, bool> says = x => All<System.Windows.Controls.TextBlock>(w).Any(x1 => x1.Text.Contains(x)); Func<string, System.Windows.Controls.Button> button = x => All<System.Windows.Controls.Button>(w).Last(b => Says(b, x)); Action<double, double> pick = (a, b) => { var r = w.TrimRange; r.Down(r.X(r.From) - 6); r.Go(r.X(a) - 6); r.Up(); r.Down(r.X(r.To) + 6); r.Go(r.X(b) + 6); r.Up(); Pump(150); };
             Action clean = () => Is(Directory.GetFiles(root, "*.declutr-part").Length == 0, "nothing is left behind");
@@ -182,6 +182,37 @@ namespace Declutr
             w.Home(); w.ShowSettings(); Pump(200); Press(w, "Update log"); Pump(200); Is(says("Version 0.1") && says("the one you have"), "the update log opens from the settings"); Shot(w, "91-log"); w.Back(); Pump(200); Is(says("What changed in each version") && says("Keys"), "and Back goes to the settings"); w.Back(); Pump(200); Is(says("Change folder"), "and then to the start");
             w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
         }
+        /// <summary>What came with 1.0: the welcome steps, documents, several folders, and blurry or dark photos.</summary>
+        static int One(string root, string data)
+        {
+            string one = Path.Combine(root, "one"), two = Path.Combine(root, "two"); new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            Func<MainWindow> open = () => { var x = new MainWindow(Path.Combine(data, "one"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; x.Settings.Muted = true; x.Settings.Theme = "light"; x.Paint(); return x; };
+            var w = open(); w.Show(); Pump(400); Func<string, bool> says = x => All<System.Windows.Controls.TextBlock>(w).Any(t => t.IsVisible && t.Text.Contains(x)); Action<Func<bool>, string> until = (ok, what) => { for (int n = 0; !ok(); n++) { if (n > 600) throw new Exception("Waited too long for: " + what); Pump(50); } };
+            Action<Key> key = k => { var e = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(w), 0, k) { RoutedEvent = Keyboard.PreviewKeyDownEvent }; w.RaiseEvent(e); };
+            Is(w.IntroStep == 1 && !says("Step"), "a new user gets the welcome steps"); Shot(w, "100-welcome-1"); w.Open(one); Pump(500); Is(w.IntroStep == 2 && says("Four keys do everything"), "a folder leads to step 2"); key(Key.Left); Pump(500); Is(says("goes in the Bin"), "the keys can be tried"); key(Key.Up); Pump(100); key(Key.Right); Pump(400); Is(says("Kept."), "each of them"); Shot(w, "101-welcome-2"); key(Key.Down); Pump(500); Is(says("it's back"), "undo too");
+            Is(w.Items().All(i => i.Status == Status.None), "and practice touches no file"); Press(w, "Next"); Pump(400); Is(w.IntroStep == 3 && says("Nothing is erased for good"), "step 3"); Shot(w, "102-welcome-3"); double width = w.Width, height = w.Height; w.Width = w.MinWidth; w.Height = w.MinHeight; Pump(300); Shot(w, "103-welcome-3-small"); w.Intro(2); Pump(400); Shot(w, "104-welcome-2-small"); w.Intro(1); Pump(300); Shot(w, "105-welcome-1-small"); w.Width = width; w.Height = height; w.Intro(3); Pump(300); Press(w, "Start"); Pump(400); Is(w.IntroStep == 0 && says("Documents"), "then the start page");
+
+            until(() => w.Scan.Done && w.Similar != null && w.Similar.Done && w.Copies.Done, "the checks"); Pump(500); Shot(w, "106-home"); Is(w.Items().Count(i => i.Paper != null) == 3 && !w.Items().Any(i => i.Name.StartsWith("~$")), "documents are found, without what Word leaves lying around");
+            w.Width = w.MinWidth; Pump(300); Shot(w, "107-home-small"); w.Width = width; Pump(200);
+            Deck d = null; Func<string, Item> to = n => { d = Start(w, i => i.Name == n, "Documents"); until(() => d.Showing.Shown != null || d.Showing.Failed, n); Pump(250); return d.Current; };
+            to("walk.docx"); Is(d.Current.Pages == 3 && says("1 of 3") && says("Word, 3 pages"), "a Word file shows its pages: " + d.Current.Pages); Shot(w, "108-word"); var c = d.Showing; int left = d.Left; Press(c, "›"); Pump(500); Is(c.PageNow == 1 && says("2 of 3") && d.Left == left, "a button turns the page"); d.Press(Key.PageDown, false, false); Pump(400); d.Press(Key.PageDown, false, false); Pump(200); Is(c.PageNow == 2, "so does Page Down, up to the last one"); Shot(w, "109-word-last");
+            Action<int> wheel = by => { c.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, by) { RoutedEvent = UIElement.MouseWheelEvent }); Pump(300); }; wheel(120); Is(c.PageNow == 1, "and the wheel"); double before = c.ActualWidth; d.Press(Key.Space, false, false); Pump(400); Is(c.Enlarged && c.ActualWidth > before * 1.3, "Space makes it large enough to read"); Shot(w, "110-word-large"); wheel(-120); Is(c.PageNow == 1, "then the wheel moves down the page"); for (int n = 0; n < 12 && c.PageNow == 1; n++) wheel(-120); Is(c.PageNow == 2, "and on to the next one"); d.Press(Key.Space, false, false); Pump(300); Is(!c.Enlarged, "Space again shows the whole page");
+            to("talk.pptx"); Is(d.Current.Pages == 3 && says("PPT, 3 slides"), "PowerPoint too"); Shot(w, "111-slides"); to("damaged.docx"); Is(d.Showing.Failed && d.Current.Why != null, "a damaged one says why: " + d.Current.Why); Shot(w, "112-damaged"); d.Press(Key.Left, false, false); Pump(300); Is(w.Items().First(i => i.Name == "damaged.docx").Status == Status.Bin, "and can still be swiped"); w.Home(); Pump(200); Press(w, "Stats"); Pump(400); Is(says("Documents"), "and is in the stats as a document"); Shot(w, "112-stats"); w.Back(); Pump(200); w.Store.Set(w.Items().First(i => i.Name == "damaged.docx"), Status.None); to("talk.pptx"); d.Press(Key.Down, false, false); Pump(300); w.Home(); Pump(200);
+
+            w.More(Path.Combine(one, "Letters")); Is(w.Scan.Roots.Length == 1, "a folder inside the open one isn't added twice"); w.More(two); until(() => w.Scan.Done && w.Similar != null && w.Similar.Done && w.Copies.Done, "both folders"); Pump(400); Is(w.Scan.Roots.Length == 2 && w.Items().Select(i => i.Path).Distinct().Count() == w.Items().Count() && w.Items().Any(i => i.Name == "report.pdf"), "two folders are open together"); Shot(w, "113-two-folders");
+            Is(w.Copies.Groups.Any(g => g.Count == 2 && g.Any(i => i.Path.StartsWith(one)) && g.Any(i => i.Path.StartsWith(two)) && g[0].Paper != null), "copies are found across them, documents too"); Is(w.Similar.Groups.Any(g => g.Any(i => i.Name == "good 2.jpg") && g.Any(i => i.Name == "good 2 smaller.jpg")), "and similar photos"); Is(w.Similar.Groups.All(g => g.All(i => i.Photo)), "but no documents among those");
+            Press(w, "Folders"); Pump(400); Shot(w, "114-folders"); w.Home(); Pump(200); Press(w, "2 folders"); Pump(300); Is(says("Take out"), "the open folders are listed"); Shot(w, "115-open-folders"); w.Home(); Pump(200);
+            to("report.pdf"); Is(d.Current.Pages == 12, "a PDF shows its pages"); Shot(w, "116-pdf"); to("not really.pdf"); Is(d.Showing.Failed, "a broken PDF says why: " + d.Current.Why); w.Home(); Pump(200);
+            Browse(w, "Everything", i => true); Pump(1200); Shot(w, "117-grid"); var paper = w.Items().First(i => i.Name == "report.pdf"); w.Tiles.Open(paper); Pump(900); Is(says("1 of 12"), "the large view shows documents"); w.LargeKey(Key.PageDown); Pump(400); Is(says("2 of 12"), "and turns their pages"); Shot(w, "118-large"); w.LargeKey(Key.Space); Pump(300); Shot(w, "119-large-read"); w.LargeKey(Key.Escape); Pump(200); w.Home(); Pump(200);
+
+            Func<List<Item>, string> list = l => string.Join(", ", l.Select(i => i.Name).OrderBy(x => x)); Is(list(w.Similar.Blurry) == "out of focus 1.jpg, out of focus 2.jpg, shaky.jpg", "blurry ones are found: " + list(w.Similar.Blurry)); Is(list(w.Similar.Dark) == "pocket.jpg", "and dark ones: " + list(w.Similar.Dark));
+            Press(w, "Blurry or dark"); Pump(900); Is(says("Bin all 4") && says("Both: 4"), "they have a page"); Shot(w, "120-blurry"); w.Store.Set(w.Items().First(i => i.Name == "shaky.jpg"), Status.Keep); w.Home(); Pump(200); Press(w, "Blurry or dark"); Pump(500); Is(says("Bin all 3"), "without the ones you keep"); Press(w, "Bin all 3"); Pump(300); Shot(w, "121-blurry-ask"); Press(w, "Put in the Bin"); Pump(300); Is(w.Items().Count(i => i.Status == Status.Bin) == 3, "all go in the Bin in one go"); w.Home(); Pump(200);
+            var got = w.Items().Where(i => i.Status == Status.Bin).ToList(); foreach (var i in got) w.Store.Set(i, Status.None); w.Close(); Pump(200);
+
+            string away = two + " away"; Directory.Move(two, away); w = open(); w.Show(); Pump(600); Is(w.Scan.Roots.Length == 1 && says("connected, so it is left out") && w.Settings.Also.Count == 1 && w.IntroStep == 0, "a folder that isn't there is left out, but not forgotten"); Shot(w, "122-away"); w.Close(); Pump(200); Directory.Move(away, two);
+            w = open(); w.Show(); Pump(600); Is(w.Scan.Roots.Length == 2, "and is back when it's there again"); w.ShowSettings(); Pump(300); Press(w, "Show them again"); Pump(300); Is(w.IntroStep == 1 && says("Keep the folder I have"), "the welcome steps can be seen again"); Press(w, "Keep the folder I have"); Pump(200); Press(w, "Next"); Pump(200); Press(w, "Start"); Pump(300); Is(w.Scan.Roots.Length == 2 && w.IntroStep == 0, "without losing the folders"); w.Settings.Theme = "dark"; w.Paint(); w.Intro(2); Pump(400); Shot(w, "123-welcome-dark"); d = Start(w, i => i.Paper == "Word", "Documents"); Pump(900); Shot(w, "124-word-dark");
+            w.Close(); Console.WriteLine(bad == 0 ? "ALL GOOD" : bad + " FAILED"); return bad;
+        }
         static List<Item> ScanAll(string root, Store s, params string[] skip) { var c = new Scanner(root); c.Start(s, skip); c.Wait(); return c.Snapshot(); }
         static Item Named(IEnumerable<Item> l, string n) { return l.First(i => i.Name == n); }
 
@@ -191,7 +222,7 @@ namespace Declutr
             string root = Path.GetFullPath(a[0]), data = Path.GetFullPath(a[1]); shots = Path.GetFullPath(a[2]); Directory.CreateDirectory(shots);
             if (a.Length > 3 && a[3] == "screens") return Screens(root, data, false);
             if (a.Length > 3 && a[3] == "videos") return Screens(root, data, true);
-            if (a.Length > 3 && a[3] == "trim") return TrimPage(root, data); if (a.Length > 3 && a[3] == "back") return BackPage(root, data); if (a.Length > 3 && a[3] == "time") return Timeline(root, data); if (a.Length > 3 && a[3] == "bin") return BinPage(root, data); if (a.Length > 3 && a[3] == "full") return Full(root, data); if (a.Length > 3 && a[3] == "ahead") return Ahead(root, data); if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
+            if (a.Length > 3 && a[3] == "one") return One(root, data); if (a.Length > 3 && a[3] == "trim") return TrimPage(root, data); if (a.Length > 3 && a[3] == "back") return BackPage(root, data); if (a.Length > 3 && a[3] == "time") return Timeline(root, data); if (a.Length > 3 && a[3] == "bin") return BinPage(root, data); if (a.Length > 3 && a[3] == "full") return Full(root, data); if (a.Length > 3 && a[3] == "ahead") return Ahead(root, data); if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
             var near = new DateTime(2025, 12, 25);
             Is(Media.DateOf("IMG_20230412_1.jpg", near) == new DateTime(2023, 4, 12), "date from a phone name");
             Is(Media.DateOf("image_01_24122025.jpg", near) == new DateTime(2025, 12, 24), "date written day first");
@@ -281,7 +312,7 @@ namespace Declutr
                 lines.Add(t.Ticks + "\t" + what + "\t" + size + "\t5000\t" + path); if (what == "Bin" && d > 0) lines.Add(t.Ticks + "\tGone\t" + size + "\t5000\t" + path);
             }
             File.WriteAllLines(Path.Combine(dir, "choices.log"), lines); new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-            var w = new MainWindow(dir, null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Show();
+            var w = new MainWindow(dir, null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Welcomed = true; w.Show();
             foreach (string theme in new[] { "light", "dark" })
             {
                 w.Settings.Theme = theme; w.Paint(); typeof(MainWindow).GetMethod("ShowStats", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, null); Pump(300); if (theme == "dark") { w.Report.Show(Period.Month); Pump(200); }
@@ -296,7 +327,7 @@ namespace Declutr
         /// <summary>Shows on the real screen for a moment, so it isn't part of test.bat.</summary>
         static int Maximise(string data)
         {
-            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var w = new MainWindow(Path.Combine(data, "max"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Show(); Pump(100); w.WindowState = WindowState.Maximized; Pump(250);
+            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; var w = new MainWindow(Path.Combine(data, "max"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Welcomed = true; w.Show(); Pump(100); w.WindowState = WindowState.Maximized; Pump(250);
             var c = (FrameworkElement)w.Content; Point a = c.PointToScreen(new Point(0, 0)), b = c.PointToScreen(new Point(c.ActualWidth, c.ActualHeight)); var m = PresentationSource.FromVisual(w).CompositionTarget.TransformToDevice; w.WindowState = WindowState.Normal; w.Close();
             Console.WriteLine("maximised content " + a + " to " + b + ", work area " + SystemParameters.WorkArea + ", scale " + m.M11); return 0;
         }
@@ -308,7 +339,7 @@ namespace Declutr
         static int BrowsePage(string root, string data)
         {
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; string trips = Path.Combine(root, "Trips");
-            var w = new MainWindow(Path.Combine(data, "browse"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Settings.Skip.Add("Left out"); w.Paint(); w.Show();
+            var w = new MainWindow(Path.Combine(data, "browse"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Muted = true; w.Settings.Theme = "light"; w.Settings.Skip.Add("Left out"); w.Paint(); w.Settings.Welcomed = true; w.Show();
             w.Open(trips); Pump(1500); var d = Start(w, i => true, "Trips"); d.Press(Key.Left, false, false); d.Press(Key.Right, false, false); d.Press(Key.Up, false, false); Pump(400); Is(d.Current == null && w.Items().All(i => i.Status != Status.None), "every file in the inner folder has a choice");
             w.Open(root.ToUpperInvariant()); Pump(1500); Shot(w, "40-home-above"); Is(All<System.Windows.Controls.TextBlock>(w).Any(t => t.Text.Contains("left to swipe") && t.Text.Contains("3 already swiped")), "the start page says what is left and what was swiped before"); d = Start(w, i => true, "Above"); int left = d.Left; bool clean = true; while (d.Current != null) { if (d.Current.Folder.EndsWith("Trips", StringComparison.OrdinalIgnoreCase)) clean = false; d.Press(Key.Right, false, false); } Is(clean && left == w.Items().Count() - 3, "opening the folder above leaves out what was swiped inside, however the path is typed");
             Is(w.Items().Count(i => i.Status == Status.Bin) == 1 && w.Items().Count(i => i.Status == Status.Later) == 1, "the Bin and Saved for later carry over too"); w.Open(Path.Combine(root, "Phone")); Pump(1200); Is(w.Items().Count() == 5 && w.Items().All(i => i.Status == Status.Keep), "and the other way round");
@@ -332,7 +363,7 @@ namespace Declutr
         static int Shrink(string root, string data)
         {
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown }; Shrinker.LeastSaving = 1 << 20;
-            var w = new MainWindow(Path.Combine(data, "shrink"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Theme = "dark"; w.Paint(); w.Show(); w.Open(root); while (!w.Scan.Done) Pump(50); Pump(900);
+            var w = new MainWindow(Path.Combine(data, "shrink"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Theme = "dark"; w.Paint(); w.Settings.Welcomed = true; w.Show(); w.Open(root); while (!w.Scan.Done) Pump(50); Pump(900);
             var silent = Named(w.Items(), "silent.mp4"); w.Store.Set(silent, Status.Keep); Press(w, "Shrink videos"); while (!w.Shrinker.Looked) Pump(50); Pump(500); Shot(w, "20-shrink"); List<Clip> c; lock (w.Shrinker.Clips) c = w.Shrinker.Clips.ToList(); foreach (var x in c) Console.WriteLine("      " + x.Item.Name + " " + x.W + "x" + x.H + " " + x.Fps + " fps " + x.Seconds + " s, " + Say.Bytes(x.Item.Size) + " to about " + Say.Bytes(x.After(false)) + " worth " + x.Worth(false));
             Is(string.Join(",", c.Where(x => x.Worth(false)).Select(x => x.Item.Name).OrderBy(x => x)) == "filmed 4k.mp4,silent.mp4,turned.mov" && !c.Any(x => x.Item.Name == "hdr.mp4" || x.Item.Name == "two sounds.mp4"), "offers the big ones, not HDR, two sound tracks or one that is small already");
             // a stop, a file in use, and then all three
@@ -379,7 +410,7 @@ namespace Declutr
             // ----- the real window, off the screen -----
             new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             var w = new MainWindow(Path.Combine(data, "ui"), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, ShowActivated = false, ShowInTaskbar = false };
-            w.Settings.Theme = "light"; w.Paint(); w.Settings.Skip.Add("Left out"); Is(!w.Settings.Muted, "sound is on to begin with"); w.Settings.Muted = true; /* no beeps while testing */ w.Show(); w.Home(); Pump(300); Shot(w, "1-welcome");
+            w.Settings.Theme = "light"; w.Paint(); w.Settings.Skip.Add("Left out"); Is(!w.Settings.Muted, "sound is on to begin with"); w.Settings.Muted = true; /* no beeps while testing */ w.Settings.Welcomed = true; w.Show(); w.Home(); Pump(300); Shot(w, "1-welcome");
             var faces = w.FontFamily.GetTypefaces().Select(f => { GlyphTypeface g; return f.TryGetGlyphTypeface(out g) ? g.FontUri.LocalPath.ToLowerInvariant() : ""; }).ToList();
             Is(faces.Any(f => f.EndsWith("hostgrotesk-medium.ttf")) && faces.Any(f => f.EndsWith("hostgrotesk-bold.ttf")), "both weights of Host Grotesk load from inside the app");
             w.Open(root); Pump(2500); Shot(w, "2-home");

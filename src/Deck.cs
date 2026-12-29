@@ -27,40 +27,73 @@ namespace Declutr
         public readonly TranslateTransform Move = new TranslateTransform();
         public readonly RotateTransform Tilt = new RotateTransform();
         readonly Border stamp; readonly TextBlock stampText;
+        readonly Pictures pics; readonly Func<bool> wanted; readonly Border leaf; readonly TextBlock leafText; readonly Button back, on; int page, wheel; double down; bool big;      // of a document: the page, and how far down it is when enlarged
         double aspect = 4 / 3.0, natural; Size room = new Size(800, 600);
         public event Action Playing;
 
         public Card(Item item, Pictures pics, Func<bool> wanted)
         {
-            Item = item; Background = Look.Panel; HorizontalAlignment = HorizontalAlignment.Center; VerticalAlignment = VerticalAlignment.Center;
+            Item = item; this.pics = pics; this.wanted = wanted; Background = Look.Panel; HorizontalAlignment = HorizontalAlignment.Center; VerticalAlignment = VerticalAlignment.Center;
             RenderTransformOrigin = new Point(0.5, 0.9);
             var g = new TransformGroup(); g.Children.Add(Tilt); g.Children.Add(Move); RenderTransform = g;
             RenderOptions.SetBitmapScalingMode(picture, BitmapScalingMode.HighQuality);
             note = Look.Wrap(Look.T("", 15, Look.Soft)); note.TextAlignment = TextAlignment.Center; note.HorizontalAlignment = HorizontalAlignment.Center; note.VerticalAlignment = VerticalAlignment.Center; note.Margin = new Thickness(24);
             stampText = Look.T("", 26, Look.Ink, true);
             stamp = new Border { Child = stampText, CornerRadius = new CornerRadius(14), BorderBrush = Look.Ink, BorderThickness = new Thickness(3), Padding = new Thickness(18, 6, 18, 8), Margin = new Thickness(24), VerticalAlignment = VerticalAlignment.Top, Opacity = 0, IsHitTestVisible = false };
-            Children.Add(note); Children.Add(picture); Children.Add(stamp);
+            Children.Add(note);
+            if (item.Paper == null) Children.Add(picture);
+            else
+            {
+                var c = new Canvas(); c.Children.Add(picture); Children.Add(c); Children.Add(new Border { BorderBrush = Look.Hair, BorderThickness = new Thickness(1.5), CornerRadius = new CornerRadius(22), IsHitTestVisible = false });
+                leafText = Look.T("", 13, Look.White, true); leafText.VerticalAlignment = VerticalAlignment.Center; leafText.Margin = new Thickness(4, 0, 4, 1); back = Look.Btn(Look.T("‹", 18, Look.White, true), Brushes.Transparent, () => Leaf(-1), 14, new Thickness(12, 0, 12, 3), false, "Previous page (Page Up)"); on = Look.Btn(Look.T("›", 18, Look.White, true), Brushes.Transparent, () => Leaf(1), 14, new Thickness(12, 0, 12, 3), false, "Next page (Page Down)");
+                Children.Add(leaf = new Border { Background = Look.Ink, Opacity = 0.88, CornerRadius = new CornerRadius(17), Padding = new Thickness(3), Margin = new Thickness(14), HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Bottom, Visibility = Visibility.Collapsed, Child = Look.Row(back, leafText, on) }); Cursor = Cursors.Hand; MouseWheel += Wheel;
+            }
+            Children.Add(stamp);
             Fit(room);
             pics.Get(item, Pictures.Card, b =>
             {
                 if (b == null) { if (Player == null || Player.W == 0) Fail(); return; }
                 if (gif == null || !gifShown) picture.Source = b; natural = Math.Max(b.PixelWidth, b.PixelHeight); if (Player == null || Player.W == 0) { aspect = b.PixelWidth / (double)b.PixelHeight; Fit(room); }
+                if (item.Paper != null) { Leaves(); Ahead(); if (Playing != null) Playing(); }
             }, wanted);
+        }
+
+        // ----- the pages of a document -----
+        public int PageNow { get { return page; } } public bool Enlarged { get { return big; } }       // for the tests
+        public void Leaf(int by)
+        {
+            int to = page + by; if (Item.Paper == null || Failed || to < 0 || to >= Item.Pages) return; page = to; Leaves();
+            pics.Get(Item, Pictures.Card, b => { if (page != to) return; if (b == null) { Fail(); picture.Source = null; return; } picture.Source = b; aspect = b.PixelWidth / (double)b.PixelHeight; down = by > 0 ? 0 : double.MaxValue; Fit(room); Ahead(); }, () => page == to && wanted(), false, to);
+        }
+        void Ahead() { int n = page + 1; if (n < Item.Pages) pics.Get(Item, Pictures.Card, b => { }, () => page == n - 1 && wanted(), true, n); }
+        void Leaves()
+        {
+            leaf.Visibility = Item.Pages > 1 || Item.Plain ? Visibility.Visible : Visibility.Collapsed; leafText.Text = (Item.Plain ? "Text only" + Say.Dot : "") + (page + 1).ToString("N0") + " of " + Item.Pages.ToString("N0"); leaf.ToolTip = Item.Plain ? "Only the text of older Word files can be shown, without pictures or layout" : null;
+            back.IsEnabled = page > 0; on.IsEnabled = page + 1 < Item.Pages;
+        }
+        /// <summary>As wide as fits, to read it, or the whole page again.</summary>
+        public void Enlarge() { if (Item.Paper == null || Failed || picture.Source == null) return; big = !big; down = 0; Fit(room); }
+        void Wheel(object s, MouseWheelEventArgs e)
+        {
+            e.Handled = true; double most = Math.Max(0, picture.Height - Height); if (big && (e.Delta < 0 ? down < most - 1 : down > 1)) { down -= e.Delta; wheel = 0; Fit(room); return; }
+            wheel = Math.Sign(wheel) == -Math.Sign(e.Delta) ? e.Delta : wheel + e.Delta; if (Math.Abs(wheel) < 120) return; Leaf(wheel < 0 ? 1 : -1); wheel = 0;
         }
 
         string why;
         void Fail()
         {
             Failed = true;
-            note.Text = why != null ? why : Item.Missing ? "This file isn't there any more." : Item.Video ? "No preview for this video yet." : "Windows can't show this file. You can still open it in another app.";
+            note.Text = why != null ? why : Item.Why != null ? Item.Why : Item.Missing ? "This file isn't there any more." : Item.Video ? "No preview for this video yet." : "Windows can't show this file. You can still open it in another app.";
         }
 
         public void Fit(Size r)
         {
             room = r; if (r.Width < 40 || r.Height < 40) return;
             double w = r.Width, h = w / aspect; if (h > r.Height) { h = r.Height; w = h * aspect; }
+            if (big) { w = Math.Min(r.Width, aspect > 1 ? r.Width : 1000); h = w / aspect; }
             if (natural > 0 && natural < 500 && !Item.Video) { double most = natural * 2.5, now = Math.Max(w, h); if (now > most) { w *= most / now; h *= most / now; } }
             Width = Math.Max(w, 60); Height = Math.Max(h, 60);
+            if (Item.Paper != null) { picture.Width = Width; picture.Height = Height; Height = Math.Min(Height, r.Height); down = Math.Max(0, Math.Min(picture.Height - Height, down)); Canvas.SetTop(picture, -down); }
             Clip = new RectangleGeometry(new Rect(0, 0, Width, Height), 22, 22);
         }
 
@@ -290,7 +323,7 @@ namespace Declutr
             bin.Content = Look.T(n == 0 ? "Bin is empty" : "Bin: " + Say.Files(n, size), 14, Look.Ink, true);
             place.Text = i == null ? "" : (pos + 1).ToString("N0") + " of " + queue.Count.ToString("N0") + (app.Scan.Done ? "" : ", still looking for more");
             name.Text = i == null ? "" : i.Name; name.ToolTip = i == null ? null : i.Path;
-            facts.Text = i == null ? "" : Say.Bytes(i.Size) + "   ·   " + i.Taken.ToString("d MMM yyyy") + "   ·   " + app.Short(i.Folder);
+            facts.Text = i == null ? "" : Say.Bytes(i.Size) + "   ·   " + i.Taken.ToString("d MMM yyyy") + "   ·   " + app.Short(i.Folder) + (i.Paper == null ? "" : "   ·   " + i.Paper + (i.Pages > 0 ? ", " + (i.Paper == "PPT" ? Say.Count(i.Pages, "slide", "slides") : Say.Count(i.Pages, "page", "pages")) : ""));
             Bar.Visibility = now != null && now.Player != null ? Visibility.Visible : Visibility.Hidden; Bar.For(i, i != null && app.Shrinking(i));
         }
 
@@ -394,7 +427,7 @@ namespace Declutr
         void StartVideo() { if (now != null && now.Moves && !now.Item.Missing && !now.Started && (IsLoaded || now.Item.Gif)) { now.Play(app.Settings, !paused); Words(); } }
         void TogglePlay()
         {
-            if (now == null || !now.Moves) return;
+            if (now != null) now.Enlarge(); if (now == null || !now.Moves) return;
             paused = !paused; if (!now.Started) StartVideo(); else now.Pause(paused);
         }
 
@@ -420,6 +453,7 @@ namespace Declutr
                 }
                 return true;
             }
+            if (now != null && (k == Key.PageDown || k == Key.PageUp)) { now.Leaf(k == Key.PageDown ? 1 : -1); return true; }
             return false;
         }
 

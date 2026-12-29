@@ -22,7 +22,7 @@ namespace Declutr
     {
         public readonly List<Slot> Slots = new List<Slot>(), Hours = new List<Slot>();
         public readonly Tally All = new Tally();
-        public readonly Tally[] Kinds = { new Tally(), new Tally(), new Tally() };                 // photos, screenshots, videos
+        public readonly Tally[] Kinds = { new Tally(), new Tally(), new Tally(), new Tally() };   // photos, screenshots, videos, documents
         public readonly List<KeyValuePair<string, long>> Folders, Biggest;
         public readonly int ActiveDays, LongestRun, BestCount; public readonly DateTime BestDay;
 
@@ -45,7 +45,7 @@ namespace Declutr
             {
                 if (e.When.Date < from) continue; Slot s;
                 if (by.TryGetValue(start(e.When), out s)) s.T.Count(e.S, e.Size, 1);
-                All.Count(e.S, e.Size, 1); Kinds[Media.IsVideo(e.Path) ? 2 : Media.IsScreenshot(e.Path) ? 1 : 0].Count(e.S, e.Size, 1);
+                All.Count(e.S, e.Size, 1); Kinds[Media.IsVideo(e.Path) ? 2 : Media.Paper(e.Path) != null ? 3 : Media.IsScreenshot(e.Path) ? 1 : 0].Count(e.S, e.Size, 1);
                 if (e.S == Status.Gone || e.S == Status.Shrunk) { string f = Folder(e.Path); long n; folders.TryGetValue(f, out n); folders[f] = n + e.Size; if (e.S == Status.Gone) files.Add(e); }
                 if (!Tally.Swipe(e.S)) continue;
                 Hours[e.When.Hour].T.Count(e.S, e.Size, 1); int c; swiped.TryGetValue(e.When.Date, out c); swiped[e.When.Date] = c + 1;
@@ -183,7 +183,7 @@ namespace Declutr
             body.Children.Add(Box("Space cleared", "Files sent to the Windows Recycle Bin, and what shrinking videos saved.", new Columns(s.Slots, new[] { new Part { Name = "Cleared", Color = Look.MarkOne, Of = t => t.ClearedBytes } }, Say.Bytes, true)));
             var two = Cells(2); body.Children.Add(two);
             two.Children.Add(Look.At(Box("Time of day", "When you swipe.", new Columns(s.Hours, new[] { new Part { Name = "Swiped", Color = Look.MarkOne, Of = t => t.Swipes } }, v => Say.Count((int)v, "swipe", "swipes"), false)), 0, 0));
-            var kinds = new StackPanel(); string[] names = { "Photos", "Screenshots", "Videos" }; for (int k = 0; k < 3; k++) kinds.Children.Add(Share(names[k], s.Kinds[k], three));
+            var kinds = new StackPanel(); string[] names = { "Photos", "Screenshots", "Videos", "Documents" }; for (int k = 0; k < 4; k++) kinds.Children.Add(Share(names[k], s.Kinds[k], three));
             two.Children.Add(Look.At(Box("By kind", "The share of each that you binned.", kinds), 0, 1));
             if (s.Folders.Count > 0)
             {

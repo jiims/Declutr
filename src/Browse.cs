@@ -21,7 +21,7 @@ namespace Declutr
 
         public Tiles(MainWindow app, double size)
         {
-            this.app = app; want = size; Content = canvas; Focusable = true; FocusVisualStyle = null; VerticalScrollBarVisibility = ScrollBarVisibility.Visible; HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled; canvas.Background = Brushes.Transparent;
+            this.app = app; want = size; Content = canvas; Focusable = true; FocusVisualStyle = null; VerticalScrollBarVisibility = ScrollBarVisibility.Visible; HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled; canvas.Background = Brushes.Transparent; canvas.VerticalAlignment = VerticalAlignment.Top;
             ScrollChanged += (s, e) =>
             {
                 if (placing) return; if (e.ViewportWidthChange != 0) { Arrange(); return; }
@@ -68,7 +68,7 @@ namespace Declutr
         void Add(int n)
         {
             var i = items[n]; var t = spare.Count > 0 ? spare.Pop() : Make(); shown[n] = t; t.Item = i; t.Asked = 0; t.Still = null; t.Picture.Source = null; t.None.Visibility = Visibility.Collapsed; t.Name.Text = i.Name;
-            t.Kind.Visibility = i.Video || i.Gif ? Visibility.Visible : Visibility.Collapsed; ((TextBlock)t.Kind.Child).Text = i.Video ? "▶" : "GIF"; t.Box.ToolTip = i.Name + "\n" + Say.Bytes(i.Size) + ", " + i.Taken.ToString("d MMM yyyy"); System.Windows.Automation.AutomationProperties.SetName(t.Box, i.Name); t.Box.Visibility = Visibility.Visible; Dress(t, n); Fit(t, n);
+            t.Kind.Visibility = i.Video || i.Gif || i.Paper != null ? Visibility.Visible : Visibility.Collapsed; ((TextBlock)t.Kind.Child).Text = i.Video ? "▶" : i.Paper ?? "GIF"; t.Box.ToolTip = i.Name + "\n" + Say.Bytes(i.Size) + ", " + i.Taken.ToString("d MMM yyyy"); System.Windows.Automation.AutomationProperties.SetName(t.Box, i.Name); t.Box.Visibility = Visibility.Visible; Dress(t, n); Fit(t, n);
         }
         /// <summary>An empty place for a picture. The ones that leave the screen are used again for the ones that come in.</summary>
         Tile Make()
