@@ -1,11 +1,27 @@
 #!/bin/bash
 # Makes Declutr.app and a zip of it in mac/dist. Needs Xcode or its command line tools, nothing else.
 # build.sh --tour makes a test copy instead, which walks through the app by itself (see README.md).
+# build.sh --check App.app only looks for private paths in an app that is already made.
 set -euo pipefail
+
+# Stops if any file in the app holds the home folder, a path under /Users/ or the account name. It reads every byte, so both halves
+# of the program: the strings tool leaves out the symbol table, which is where the compiler puts the paths.
+clean() {
+  local who bad=0 f n; who=$(id -un); [ -d "$1/Contents" ] || { echo "No app at $1" >&2; return 1; }
+  while IFS= read -r -d '' f; do
+    n=$( (LC_ALL=C grep -aoiF -e "$HOME" -e "/Users/" -e "$who" "$f" || true) | wc -l | tr -d ' ')
+    if [ "$n" != 0 ]; then echo "Private path or account name in ${f#"$1"/}: $n times" >&2; bad=1; fi
+  done < <(find "$1" -type f -print0)
+  if find "$1" | sed "s|^$1||" | grep -qiF -e "$who"; then echo "Account name in a file name" >&2; bad=1; fi
+  [ "$bad" = 0 ] && echo "No private paths in $(basename "$1")"
+}
+if [ "${1:-}" = "--check" ]; then clean "${2%/}"; exit; fi
+
 cd "$(dirname "$0")"
 VERSION=$(sed -n 's/.*name = "Declutr", version = "\([^"]*\)".*/\1/p' Sources/Declutr/AppModel.swift)
 OUT=dist; FLAGS=(-c release --arch arm64 --arch x86_64)
 if [ "${1:-}" = "--tour" ]; then OUT=dist/tour; FLAGS=(-c release --scratch-path .build/tour -Xswiftc -DTOUR); fi
+FLAGS+=(-Xswiftc -file-prefix-map -Xswiftc "$PWD=.")
 swift build "${FLAGS[@]}" --product Declutr
 BIN=$(swift build "${FLAGS[@]}" --show-bin-path)
 APP="$OUT/Declutr.app"
@@ -35,8 +51,10 @@ cat > "$APP/Contents/Info.plist" <<P
 <key>NSNetworkVolumesUsageDescription</key><string>$WHY</string>
 </dict></plist>
 P
+strip -S -x "$APP/Contents/MacOS/Declutr"
 codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
+clean "$APP"
 if [ "$OUT" = dist ]; then
   lipo -archs "$APP/Contents/MacOS/Declutr"
   rm -f dist/Declutr-Mac.zip; ditto -c -k --keepParent "$APP" dist/Declutr-Mac.zip; echo "Made mac/dist/Declutr.app and mac/dist/Declutr-Mac.zip, version $VERSION"

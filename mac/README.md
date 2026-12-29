@@ -1,6 +1,6 @@
 # Declutr for the Mac
 
-The same app as the Windows one, made for macOS 14 and later, on Apple silicon and Intel. It is written in Swift and uses nothing from outside.
+The same app as the Windows one, made for macOS 14 and later on Apple chips (M1 and newer). It has an Intel part too, but that is untested on a real Intel Mac. It is written in Swift and uses nothing from outside.
 
 Choose one or more folders, and swipe through the photos, videos, PDF, Word and PowerPoint files in them: bin, keep or save for later. It also finds exact copies, similar photos, and photos that came out blurry or very dark, trims and shrinks videos, and shows what you cleared. What you bin waits in the app's own Bin. When you empty that, it goes to the Mac Trash.
 
