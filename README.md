@@ -4,6 +4,18 @@ A free photo and video cleaner for Windows. Choose any folder, and Declutr shows
 
 Binning a file doesn't move it yet. When you empty the Bin, your files go to the Windows Recycle Bin, where you can still get them back.
 
+![Swiping through photos in Declutr: right to keep, left to bin, up for later](docs/swipe.gif)
+
+**[Download Declutr.exe](https://github.com/jiims/Declutr/releases/latest/download/Declutr.exe)** for Windows 10 and 11. It is free, and your photos never leave your PC.
+
+| | |
+|---|---|
+| ![The start page](docs/start.jpg)<br>**See what takes up space.** Start with the biggest files, or pick videos, photos or screenshots. | ![A video playing on the card](docs/video.jpg)<br>**Watch before you decide.** Videos play on the card, and you can trim them. |
+| ![Groups of similar photos](docs/similar.jpg)<br>**Similar photos.** Keep the best shot and bin the rest. | ![Sets of exact copies](docs/copies.jpg)<br>**Exact copies.** Find the same file saved twice. |
+| ![A folder as a grid](docs/grid.jpg)<br>**See a whole folder** as a grid, with what you chose for each file. | ![Charts of what was binned and kept](docs/stats.jpg)<br>**Stats.** See how much you swiped and how much space you cleared. |
+
+The pictures, files and numbers in these screenshots are made up.
+
 ## Start
 
 Double-click `Declutr.exe`. There is nothing to install. It works on 64-bit Windows 10 and 11.
