@@ -8,8 +8,9 @@ struct RootView: View {
         ZStack {
             Look.back
             // The pages underneath stay as they are, so that Back finds them at the same place.
-            ForEach(app.pages) { p in let top = p.id == app.page.id; PageView(app: app, page: p).opacity(top ? 1 : 0).allowsHitTesting(top && app.large == nil).accessibilityHidden(!top || app.large != nil || app.ask != nil) }
+            ForEach(app.pages) { p in let top = p.id == app.page.id; PageView(app: app, page: p).opacity(top ? 1 : 0).allowsHitTesting(top && app.large == nil && app.trimming == nil).accessibilityHidden(!top || app.large != nil || app.trimming != nil || app.ask != nil) }
             if let l = app.large { LargeView(large: l) }
+            if let t = app.trimming { TrimView(t: t) }
             if let s = app.busyText { cover { VStack(spacing: 16) { T(s, 16, bold: true); Quiet("Stop", go: app.stopEmptyingNow) } } }
             if let a = app.ask { cover { question(a) } }
             if let s = app.toast {
@@ -45,7 +46,7 @@ struct PageView: View {
         case .welcome(let w): WelcomeView(w: w)
         case .finds(let f): FindsView(f: f)
         case .stats: StatsView(app: app)
-        default: EmptyView()
+        case .shrink: ShrinkView(app: app)
         }
     }
 }
@@ -126,8 +127,8 @@ struct HomeView: View {
                     HStack(spacing: 0) {
                         plain("Months", "See or swipe one month") { app.go(.groups(months: true)) }; plain("Folders", "See or swipe one folder") { app.go(.groups(months: false)) }
                         if showsChecks { plain("Exact copies", "Find files you have twice") { app.go(.finds(Finds(app, .copies))) }; plain("Similar photos", "Keep the best of a few") { app.go(.finds(Finds(app, .similar))) } }
-                        if showsBad { plain("Blurry and dark", "Clear out photos that went wrong") { app.go(.finds(Finds(app, .bad))) } }
-                        if showsShrink { plain("Shrink videos", app.isShrinkBusy ? "Working on it now" : "Make big ones smaller") { app.go(.shrink) } }
+                        if showsBad { plain("Blurry or dark", "Clear out photos that went wrong") { app.go(.finds(Finds(app, .bad))) } }
+                        if showsShrink { plain("Shrink videos", app.isShrinkBusy ? "Working on it now" : "Make big ones smaller") { app.showShrink() } }
                     }.frame(height: h)
                 }
             }
@@ -135,7 +136,7 @@ struct HomeView: View {
                 + (app.scan.online > 0 ? Say.dot + Say.files(app.scan.online) + " only in iCloud, left out" : "") + (app.scan.onlineFolders > 0 ? Say.dot + Say.count(app.scan.onlineFolders, "folder", "folders") + " only in iCloud, left out" : "") + (app.scan.unreadable > 0 ? Say.dot + Say.count(app.scan.unreadable, "place", "places") + " your Mac wouldn't open" : ""), 13, Look.soft).padding(EdgeInsets(top: 12, leading: 8, bottom: 0, trailing: 0))
         }.frame(maxWidth: 1160).padding(EdgeInsets(top: 24, leading: 28, bottom: 18, trailing: 28)).frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-    var showsStats: Bool { true }; var showsChecks: Bool { true }; var showsBad: Bool { true }; var showsShrink: Bool { false }
+    var showsStats: Bool { true }; var showsChecks: Bool { true }; var showsBad: Bool { true }; var showsShrink: Bool { true }
     var place: String { let c = app.roots.chosen; return c.count == 1 ? c[0] : "\(c.count) folders" }
     func biggest(_ n: Int) -> [Item] {
         var t: [Item] = []      // sorting everything for the first twenty would take too long in a big folder

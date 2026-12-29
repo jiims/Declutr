@@ -33,7 +33,7 @@ public enum Dummy {
     static func folder(_ p: String) { try! FileManager.default.createDirectory(atPath: (p as NSString).deletingLastPathComponent, withIntermediateDirectories: true) }
 
     /// A video with a moving block, a clock bar and a tone.
-    public static func video(_ path: String, w: Int = 1280, h: Int = 720, seconds: Double = 6, fps: Int = 30, codec: AVVideoCodecType = .h264, rate: Int = 6_000_000, sound: Bool = true, sounds: Int = 1, turned: Bool = false, noise: Bool = false, keys: Int = 30, hdr: Bool = false) async throws {
+    public static func video(_ path: String, w: Int = 1280, h: Int = 720, seconds: Double = 6, fps: Int = 30, codec: AVVideoCodecType = .h264, rate: Int = 6_000_000, sound: Bool = true, sounds: Int = 1, turned: Bool = false, noise: Bool = false, keys: Int = 30, hdr: Bool = false, about: Bool = false) async throws {
         folder(path); try? FileManager.default.removeItem(atPath: path)
         let o = try AVAssetWriter(outputURL: URL(fileURLWithPath: path), fileType: path.hasSuffix("mov") ? .mov : .mp4)
         var set: [String: Any] = [AVVideoCodecKey: codec, AVVideoWidthKey: w, AVVideoHeightKey: h, AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: rate, AVVideoMaxKeyFrameIntervalKey: keys]]
@@ -42,11 +42,13 @@ public enum Dummy {
         v.expectsMediaDataInRealTime = false; if turned { v.transform = CGAffineTransform(rotationAngle: .pi / 2).concatenating(CGAffineTransform(translationX: CGFloat(h), y: 0)) }
         let a = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: v, sourcePixelBufferAttributes: [kCVPixelBufferPixelFormatTypeKey as String: format, kCVPixelBufferWidthKey as String: w, kCVPixelBufferHeightKey as String: h]); o.add(v)
         let s = (0..<(sound ? sounds : 0)).map { _ in AVAssetWriterInput(mediaType: .audio, outputSettings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44100, AVNumberOfChannelsKey: 2, AVEncoderBitRateKey: 128_000]) }; for x in s { x.expectsMediaDataInRealTime = false; if s.count > 1 { x.marksOutputTrackAsEnabled = x === s[0] }; o.add(x) }
-        o.startWriting(); o.startSession(atSourceTime: .zero); var d = Dice(3); let grain = (0..<(1 << 20)).map { _ in UInt8.random(in: 0...255, using: &d) }
+        if about { let d = AVMutableMetadataItem(), l = AVMutableMetadataItem(); d.identifier = .quickTimeMetadataCreationDate; d.value = "2021-07-03T10:20:30+0200" as NSString; l.identifier = .quickTimeMetadataLocationISO6709; l.value = "+50.0000+004.0000/" as NSString; o.metadata = [d, l] }
+        o.startWriting(); o.startSession(atSourceTime: .zero); var d = Dice(3); let grain = (0..<(1 << 20)).map { _ in UInt8.random(in: 96...160, using: &d) }
         let all = Int(seconds * Double(fps)); var heard = [Int](repeating: 0, count: s.count)
+        // Whichever track is ready gets its next part. In strict turns the two can end up waiting for each other.
+        func speak() -> Bool { var did = false; for (k, x) in s.enumerated() where Double(heard[k]) / 44100 < seconds && x.isReadyForMoreMediaData { x.append(tone(heard[k], 4410)); heard[k] += 4410; if Double(heard[k]) / 44100 >= seconds { x.markAsFinished() }; did = true }; return did }
         for n in 0..<all {
-            for (k, x) in s.enumerated() { while Double(heard[k]) / 44100 < min(seconds, Double(n) / Double(fps) + 1) { while !x.isReadyForMoreMediaData { if o.status == .failed { throw o.error! }; try await Task.sleep(for: .milliseconds(2)) }; let b = tone(heard[k], 4410); x.append(b); heard[k] += 4410 } }
-            while !v.isReadyForMoreMediaData { if o.status == .failed { throw o.error! }; try await Task.sleep(for: .milliseconds(2)) }
+            while !v.isReadyForMoreMediaData { if o.status == .failed { throw o.error! }; if !speak() { try await Task.sleep(for: .milliseconds(2)) } }
             var pb: CVPixelBuffer?; CVPixelBufferPoolCreatePixelBuffer(nil, a.pixelBufferPool!, &pb); CVPixelBufferLockBaseAddress(pb!, [])
             if hdr { for p in 0..<2 { let base = CVPixelBufferGetBaseAddressOfPlane(pb!, p)!.assumingMemoryBound(to: UInt16.self), len = CVPixelBufferGetBytesPerRowOfPlane(pb!, p) * CVPixelBufferGetHeightOfPlane(pb!, p) / 2; for k in 0..<len { base[k] = UInt16(p == 0 ? 300 + (k + n * 7) % 400 : 512) << 6 } } }
             else {
@@ -57,7 +59,7 @@ public enum Dummy {
             }
             CVPixelBufferUnlockBaseAddress(pb!, []); a.append(pb!, withPresentationTime: CMTime(value: CMTimeValue(n), timescale: CMTimeScale(fps)))
         }
-        v.markAsFinished(); s.forEach { $0.markAsFinished() }; o.endSession(atSourceTime: CMTime(seconds: seconds, preferredTimescale: 600)); await o.finishWriting(); if o.status != .completed { throw o.error ?? CocoaError(.fileWriteUnknown) }
+        v.markAsFinished(); while heard.contains(where: { Double($0) / 44100 < seconds }) { if o.status == .failed { throw o.error! }; if !speak() { try await Task.sleep(for: .milliseconds(2)) } }; o.endSession(atSourceTime: CMTime(seconds: seconds, preferredTimescale: 600)); await o.finishWriting(); if o.status != .completed { throw o.error ?? CocoaError(.fileWriteUnknown) }
     }
     static func tone(_ at: Int, _ n: Int) -> CMSampleBuffer {
         var d = AudioStreamBasicDescription(mSampleRate: 44100, mFormatID: kAudioFormatLinearPCM, mFormatFlags: kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, mBytesPerPacket: 4, mFramesPerPacket: 1, mBytesPerFrame: 4, mChannelsPerFrame: 2, mBitsPerChannel: 16, mReserved: 0), f: CMAudioFormatDescription?, b: CMBlockBuffer?, s: CMSampleBuffer?

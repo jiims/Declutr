@@ -77,6 +77,11 @@ func day(_ y: Int, _ m: Int, _ d: Int) -> Date { Media.calendar.date(from: DateC
         #expect(Roots([y.root + "/in", y.data + "/way in", y.root + "/in/"]).chosen.count == 1)
         #expect(y.scan(s, ["/System/Volumes/Data" + y.root, y.root]).count == 3)      // the same folder by the Mac's second way to it
     }
+    @Test func aFolderInsideAnotherIsDropped() {
+        let y = Yard(); y.make("in/a.jpg"); y.make("in x/b.jpg"); var r = Roots([y.root + "/in"]), did: [Bool] = []
+        for f in ["/in", "/in x", "", "/in"] { did.append(r.add(y.root + f)) }; #expect(did == [false, true, true, false]); #expect(r.chosen == [y.root])
+        did.append(r.add("/Volumes/not here at all")); #expect(did.last == true); #expect(r.chosen.count == 2 && r.unavailable.count == 1)
+    }
     @Test func aMissingFolderStaysInTheList() {
         let y = Yard(); y.make("a.jpg"); let r = Roots([y.root, "/Volumes/not here at all/Photos"])
         #expect(r.unavailable == ["/Volumes/not here at all/Photos"]); #expect(r.outer == [y.root]); let s = Store(dir: y.data); let sc = Scanner(r); sc.run(s, skip: []); #expect(sc.items.count == 1)

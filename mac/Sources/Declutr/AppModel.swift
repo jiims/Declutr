@@ -40,7 +40,9 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
     var ask: Ask?
     var busyText: String?
     var large: Large?
+    var trimming: Trim?
     var listening: Act?
+    private(set) var shrinker: Shrinker?
     private(set) var elsewhere: [Item] = []
     private(set) var unplugged = 0
     private(set) var copies: Copies?
@@ -71,7 +73,7 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
     func work(_ n: Int) { busy += n; if busy == 0, leaving { quit() } }
     /// True if the app can close now. Otherwise the file in hand is finished first, and `quit` follows.
     func canLeave() -> Bool {
-        deck?.leave(); large?.close(); if busy == 0 { return true }
+        deck?.leave(); large?.close(); trimming?.leave(); shrinker?.stop(); if busy == 0 { return true }
         if !leaving { leaving = true; stopEmptying.now = true; say("Finishing the file in hand, then " + About.name + " closes.") }
         return false
     }
@@ -107,7 +109,7 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
     func removeFolder(_ f: String) { var r = roots; r.remove(f); let stay = !r.chosen.isEmpty; settings.folders = r.chosen; settings.save(); if stay { open(r.chosen, stay: true) } else { roots = r; open([], stay: false) } }
     func dropped(_ urls: [URL]) {
         var f: [String] = []; for u in urls { let p = Disk.isFolder(u.path) ? u.path : (u.path as NSString).deletingLastPathComponent; if !f.contains(p) { f.append(p) } }
-        if f.isEmpty || large != nil || busyText != nil { return }
+        if f.isEmpty || large != nil || trimming != nil || busyText != nil { return }
         if roots.chosen.isEmpty { open(f); return }
         let name = f.count == 1 ? "\"" + (f[0] as NSString).lastPathComponent + "\"" : "these \(f.count) folders"
         ask = Ask(title: "Open " + name + "?", body: "You can add " + (f.count == 1 ? "it" : "them") + " to the folders you have open, or open only " + (f.count == 1 ? "this one." : "these."), yes: "Add", go: { self.addFolders(f) }, other: "Open only " + (f.count == 1 ? "this" : "these"), otherGo: { self.open(f) })
@@ -145,6 +147,7 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
     func press(_ key: String, held: Bool, shift: Bool, control: Bool, command: Bool, option: Bool) -> Bool {
         if busyText != nil { return true }
         if ask != nil { if key == "Escape" { ask = nil } else if key == "Return", let a = ask { ask = nil; a.go() }; return true }
+        if let t = trimming { if command { return false }; return held && key != "Left" && key != "Right" ? true : t.press(key, shift: shift) }
         if let large { if command { return false }; return large.press(key, held: held, shift: shift) }
         if let a = listening {
             if command { return false }
@@ -210,15 +213,21 @@ struct Ask { let title: String, body: String, yes: String, go: () -> Void; var o
     func takeBack(_ list: [Item]) { for i in list { store.set(i, .none); i.problem = nil }; tick += 1 }
 
     // ----- checks in the background, filled in further on -----
-    private func startChecks() { let c = Copies(), s = Similar(); s.after = c; copies = c; similar = s; c.start(snap, store); s.start(snap, store); page.finds?.update() }
-    private func stopChecks() { copies?.stop = true; similar?.stop = true; copies = nil; similar = nil }
+    private func startChecks() { let c = Copies(), s = Similar(); s.after = c; copies = c; similar = s; c.start(snap, store); s.start(snap, store); page.finds?.update(); if case .shrink = page.what { startShrinker() } }
+    private func stopChecks() { copies?.stop = true; similar?.stop = true; shrinker?.stop(); copies = nil; similar = nil; shrinker = nil }
     /// The check whose page is open hurries, and its page shows how far it is.
     private func watch() {
         let f = page.finds; copies?.front = f?.sort == .copies; similar?.front = f != nil && f!.sort != .copies; let now = (copies?.done == true ? 1 : 0) + (similar?.done == true ? 2 : 0)
-        if let f, now != told || f.sort == .copies && copies?.done == false || f.sort != .copies && similar?.done == false { f.update(); tick += 1 }; told = now
+        if let f, now != told || f.sort == .copies && copies?.done == false || f.sort != .copies && similar?.done == false { f.update(); tick += 1 }; told = now; if case .shrink = page.what { tick += 1 }
     }
-    var isShrinkBusy: Bool { false }
-    func isShrinking(_ i: Item) -> Bool { false }
-    func canTrim(_ i: Item) -> Bool { false }
-    func showTrim(_ i: Item, then: @escaping (Item?, Bool) -> Void) {}
+    private func startShrinker() {
+        if shrinker != nil || !sawDone { return }; let s = Shrinker(store, full: settings.fullSize); shrinker = s
+        s.busy = { [weak self] n in MainActor.assumeIsolated { self?.work(n) } }; s.made = { [weak self] _, m in MainActor.assumeIsolated { self?.include(m.item) } }; s.look(snap)
+    }
+    func showShrink() { startShrinker(); go(.shrink) }
+    var isShrinkBusy: Bool { shrinker?.going ?? false }
+    func isShrinking(_ i: Item) -> Bool { shrinker?.has(i) ?? false }
+    func canTrim(_ i: Item) -> Bool { Trimmer.kind(i) }
+    /// Opens the trim page over everything. "then" gets the new clip, if there is one, and whether it took the original's place.
+    func showTrim(_ i: Item, then: @escaping (Item?, Bool) -> Void) { trimming = Trim(self, i, then: then) }
 }

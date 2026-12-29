@@ -39,5 +39,5 @@ codesign --force --sign - "$APP"
 codesign --verify --strict "$APP"
 if [ "$OUT" = dist ]; then
   lipo -archs "$APP/Contents/MacOS/Declutr"
-  rm -f dist/Declutr-mac.zip; ditto -c -k --keepParent "$APP" dist/Declutr-mac.zip; echo "Made mac/dist/Declutr.app and mac/dist/Declutr-mac.zip, version $VERSION"
+  rm -f dist/Declutr-Mac.zip; ditto -c -k --keepParent "$APP" dist/Declutr-Mac.zip; echo "Made mac/dist/Declutr.app and mac/dist/Declutr-Mac.zip, version $VERSION"
 fi

@@ -42,7 +42,8 @@ import SwiftUI
     static func run() async {
         check(await until(20) { app.scan.done && app.snap.count > 0 }, "scan done: \(app.snap.count) files"); check(Look.haveLetters, "Host Grotesk loaded")
         check(!app.snap.contains { $0.path.contains(".photoslibrary") }, "photo library skipped")
-        let parts: [(String, () async -> Void)] = [("swiping", swiping), ("lists", lists), ("papers", papers), ("finds", finds), ("stats", stats), ("welcome", welcome)], only = ProcessInfo.processInfo.environment["DECLUTR_PART"]
+        let parts: [(String, () async -> Void)] = [("swiping", swiping), ("lists", lists), ("papers", papers), ("finds", finds), ("stats", stats), ("welcome", welcome), ("films", films), ("shrink", shrink)], only = ProcessInfo.processInfo.environment["DECLUTR_PART"]
+        if ProcessInfo.processInfo.environment["DECLUTR_LIGHT"] != nil { app.settings.theme = "light"; app.look() }
         await rest(1); await shot("01 start"); for p in parts where only == nil || only == p.0 { await p.1() }
     }
 
@@ -82,7 +83,7 @@ import SwiftUI
     static func papers() async {
         func state() -> [String] { app.snap.filter(\.document).map { "\($0.name) \(Disk.facts($0.path)!.size) \(Disk.facts($0.path)!.written.timeIntervalSince1970)" }.sorted() }
         let dir = app.snap.first { $0.document }.map(\.folder) ?? "", was = state(), files = (try? FileManager.default.contentsOfDirectory(atPath: dir))?.sorted() ?? []; check(!app.snap.contains { $0.name.hasPrefix("~$") }, "~$ files are skipped")
-        app.home(); app.swipe("Documents") { $0.document }; let deck = app.deck!; key(49); await rest(1.6); check(app.large != nil, "Space opens a document large"); key(121); await rest(0.5); await shot("19 reading large"); key(49); await rest(0.3); check(app.large == nil, "Space closes it"); let mid = CGPoint(x: d.window.contentView!.bounds.midX, y: d.window.contentView!.bounds.midY + 60)
+        app.home(); app.swipe("Documents") { $0.document }; let deck = app.deck!; key(49); await rest(1.6); check(app.large != nil, "Space opens a document large"); key(121); await rest(0.5); await shot("19 reading large"); key(49); await rest(0.3); check(app.large == nil, "Space closes it"); let c = CGPoint(x: d.window.contentView!.bounds.midX, y: d.window.contentView!.bounds.midY + 60); await mouse(c, c); check(app.large != nil, "a click opens it too"); key(53); await rest(0.3); check(app.large == nil && deck.pos == 0, "Esc closes it"); let mid = CGPoint(x: d.window.contentView!.bounds.midX, y: d.window.contentView!.bounds.midY + 60)
         var seen = 0; while seen < 12, let i = deck.current, let p = deck.now?.paper { seen += 1
             let t = Date(); _ = await until(30) { if case .looking = p.state { return false }; return true }; let took = Date().timeIntervalSince(t)
             switch p.state {
@@ -90,7 +91,7 @@ import SwiftUI
             case .looking: check(false, i.name + " never opened")
             default:
                 check(!i.name.contains("damaged"), i.name + " opens, \(p.pages) pages, " + String(format: "%.1f s", took)); await rest(1); await shot("20 " + i.name)
-                p.turn(1); await rest(0.6); await shot("21 " + i.name + " next"); let before = d.window.contentView!, had = picture(before); await scroll(-700); await rest(0.7); check(picture(before) != had, "the mouse wheel scrolls " + i.name); await shot("22 " + i.name + " scrolled"); if p.pages > 1 { check(p.page > 2 || p.pages < 4, "page \(p.page) of \(p.pages) after turning and scrolling"); key(119); await rest(0.6); check(p.page == p.pages, "End goes to the last page"); await shot("22b " + i.name + " end") }
+                p.turn(1); await rest(0.6); await shot("21 " + i.name + " next"); let before = d.window.contentView!, had = picture(before); await scroll(-700); let sent = Date(); var moved = await until(5) { picture(before) != had }; let slow = Date().timeIntervalSince(sent); if !moved { await scroll(-700); moved = await until(5) { picture(before) != had }; note("       only the second try moved it: \(moved)") }; check(moved && slow < 5, "the mouse wheel scrolls " + i.name + String(format: ", seen after %.2f s", slow)); await shot("22 " + i.name + " scrolled"); if p.pages > 1 { check(p.page > 2 || p.pages < 4, "page \(p.page) of \(p.pages) after turning and scrolling"); key(119); await rest(0.6); check(p.page == p.pages, "End goes to the last page"); await shot("22b " + i.name + " end") }
                 check(d.window.firstResponder === d.window || !(d.window.firstResponder is PDFView), "keys stay with the app")
             }
             if i.name.contains("letter.docx") { await mouse(mid, CGPoint(x: mid.x + 250, y: mid.y - 8), hold: "23 dragging a document"); check(i.status == .keep, "dragging a document keeps it") } else { key(124); await rest(0.35); check(i.status == .keep, "the arrow key still swipes " + i.name) }
@@ -101,6 +102,19 @@ import SwiftUI
         for i in app.snap where i.document { app.set(i, .none) }; app.swipe("Fast") { $0.document }; let t = Date(); var slow = 0.0; while app.deck?.current != nil { let a = Date(); key(124); slow = max(slow, Date().timeIntervalSince(a)); await rest(0.02) }; check(slow < 0.15, String(format: "swiping doesn't wait for previews: slowest key %.0f ms, all in %.1f s", slow * 1000, Date().timeIntervalSince(t))); app.home()
     }
 
+    static func films() async {
+        app.swipe("Videos") { $0.name == "wide clip.mp4" || $0.name == "phone turned.mov" }; let v = app.deck!, first = v.current!; check(await until { v.now?.player?.running == true }, "plays"); let was = Files.digest(first.path); v.trim(); let t = app.trimming!; check(await until { t.able && t.all > 0 }, "trim page ready"); await rest(1); await shot("60 trim")
+        key(49); for _ in 0..<2 { key(124) }; await rest(0.4); key(31, "o"); let end = t.to * t.all; check(end > 1.9 && end < 5.5, "O sets the end at \(Trim.exact(end))"); 
+        t.grab(1); t.drag(0.2); t.drop(); await rest(0.3); check(t.from < 0.2 && t.from > 0, "the start jumps to \(Trim.exact(t.from * t.all))"); await shot("61 trim chosen"); let n = app.snap.count; t.save(replace: false); check(await until(20) { app.trimming == nil }, "saved: " + (app.toast ?? "")); check(app.snap.count == n + 1 && Files.digest(first.path) == was, "a new clip, and the original is the same"); await shot("62 trimmed")
+        v.trim(); let u = app.trimming!; _ = await until { u.can || u.able && u.all > 0 }; u.grab(2); u.drag(0.5); u.drop(); await rest(0.3); app.set(first, .later); u.save(replace: true); check(await until(20) { app.trimming == nil }, "replaced: " + (app.toast ?? "")); let now = app.snap.last!; check(now.path == first.path && now.status == .later && first.status == .gone, "same name, same choice"); check(await until { v.now?.player?.running == true && v.current === now }, "the new one plays on the swipe page")
+        v.trim(); let w = app.trimming!; _ = await until { w.able }; key(53); check(app.trimming == nil, "Esc closes it"); app.back()
+    }
+    static func shrink() async {
+        check(await until(40) { app.similar?.done == true }, "checks done"); app.showShrink(); let s = app.shrinker!; check(await until(20) { s.looked }, "looked at the videos"); await shot("65 shrink"); note("       " + s.clips.map { $0.item.name + ", worth it: \($0.worth(false))" }.joined(separator: "; ")); guard let c = s.clips.first(where: { $0.worth(false) }) else { check(false, "found the big one"); return }; let i = c.item
+        s.add(c); check(await until(20) { c.now.part > 0.2 }, "working"); await shot("66 shrinking"); check(app.isShrinkBusy && app.isShrinking(i), "marked as busy"); c.cancel(); check(await until(10) { c.now.step == .idle } && Disk.exists(i.path), "Stop leaves the original"); check(!s.going || c.now.step == .idle, "idle again")
+        s.add(c); check(await until(90) { c.now.step == .done || c.now.step == .failed }, "finished"); check(c.now.step == .done, c.now.step == .done ? Say.bytes(i.size) + " became " + Say.bytes(c.now.now) + ", guessed " + Say.bytes(c.after(false)) : c.now.note); await rest(0.5); check(!Disk.exists(i.path) && app.snap.contains { $0.name == "big noisy (small).mp4" }, "the small one took its place"); await shot("67 shrunk")
+        check((try? FileManager.default.contentsOfDirectory(atPath: i.folder).contains { $0.contains("declutr-part") }) == false, "nothing unfinished left"); app.back()
+    }
     static func finds() async {
         check(await until(40) { app.similar?.done == true }, "both checks finish by themselves"); app.home(); app.go(.finds(Finds(app, .copies))); let c = app.page.finds!
         check(c.groups.map(\.count) == [3, 2], "3 copies of one photo, and 2 broken files that are the same"); await shot("30 copies"); c.binAllCopies(); await shot("31 copies question"); key(36); await rest(0.3); check(app.binned().n == 3 && c.groups.allSatisfy { $0.filter { $0.status != .bin }.count == 1 }, "Bin all leaves one of each"); await shot("32 copies binned")

@@ -117,7 +117,7 @@ struct BadView: View {
     let f: Finds
     var body: some View {
         let _ = f.app.tick; let l = f.shown, n = f.left.count
-        Frame(app: f.app, title: "Blurry and dark photos", sub: "Photos that probably went wrong. Look for yourself: the check can be wrong. Photos you kept and screenshots are left out.") { Bold(n == 0 ? "Bin all" : "Bin all " + Say.n(n), go: f.binAllBad).disabled(n == 0) } content: {
+        Frame(app: f.app, title: "Blurry or dark photos", sub: "Photos that probably went wrong. Look for yourself: the check can be wrong. Photos you kept and screenshots are left out.") { Bold(n == 0 ? "Bin all" : "Bin all " + Say.n(n), go: f.binAllBad).disabled(n == 0) } content: {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 18) { if !f.bad.isEmpty { Options(names: ["Both", "Blurry", "Dark"], chosen: f.choice) { f.choice = $0 } }; W(f.words, 14, Look.soft); Spacer(minLength: 0) }.padding(.leading, 4)
                 ScrollView { LazyVGrid(columns: [GridItem(.adaptive(minimum: 172, maximum: 172), spacing: 14)], alignment: .leading, spacing: 16) { ForEach(l, id: \.0.id) { i, why in Shot(f: f, i: i, all: l.map(\.0), mark: why.rawValue, side: 172) } }.padding(.trailing, 10) }

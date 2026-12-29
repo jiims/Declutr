@@ -59,7 +59,7 @@ import SwiftUI
         add("Window", [item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"), item("Zoom", #selector(NSWindow.performZoom(_:)))])
         NSApp.mainMenu = bar
     }
-    var free: Bool { model.large == nil && model.ask == nil && model.busyText == nil }
+    var free: Bool { model.large == nil && model.trimming == nil && model.ask == nil && model.busyText == nil }
     @objc func settings() { if free { if case .settings = model.page.what { return }; model.go(.settings) } }
     @objc func openFolders() { if free { model.chooseFolder() } }
     @objc func addFolder() { if free { model.addFolder() } }
