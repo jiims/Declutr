@@ -2,7 +2,7 @@
 import os, subprocess, sys
 root = sys.argv[1]; os.makedirs(root)
 def ff(name, *a): subprocess.run(["ffmpeg", "-v", "error", *a, os.path.join(root, name)], check=True)
-def src(size, sec): return ["-f", "lavfi", "-i", "testsrc2=s=%s:d=%d:r=30" % (size, sec), "-f", "lavfi", "-i", "sine=d=%d" % sec]
+def src(size, sec): return ["-f", "lavfi", "-i", "testsrc2=s=%s:d=%d:r=30" % (size, sec), "-f", "lavfi", "-i", "sine=d=%d,volume=0.0003" % sec]   # a tone far too soft to hear: the tests play these clips
 x = ["-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-b:v", "50M", "-minrate", "50M", "-maxrate", "50M", "-bufsize", "50M", "-x264-params", "nal-hrd=cbr"]
 ff("filmed 4k.mp4", *src("3840x2160", 5), *x, "-c:a", "aac", "-metadata", "creation_time=2023-05-06T07:08:09Z")
 ff("turned.mov", "-display_rotation", "-90", "-i", os.path.join(root, "filmed 4k.mp4"), "-c", "copy", "-map_metadata", "0")

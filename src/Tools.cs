@@ -44,21 +44,34 @@ namespace Declutr
                 if (now == null) now = Copies.Now(mine.Groups).Where(g => g.Any(i => i.Status == Status.None)).ToList();
                 var ex = now.SelectMany(Copies.Extras).ToList();
                 status.Text = now.Count == 0 ? "No similar photos to sort out." : Say.Count(now.Count, "group", "groups") + ". Keeping one photo of each would clear " + Say.Bytes(ex.Sum(i => i.Size)) + ". Click a photo to see it large.";
-                if (filled) return; filled = true; list.ItemsSource = now.Select(g => new RowOf { Make = () => SimilarRow(g, draw) }).ToList();
+                if (filled) return; filled = true; list.ItemsSource = now.Select(g => new RowOf { Make = () => SimilarRow(g, mine.Takes, draw) }).ToList();
             };
             var body = new DockPanel(); DockPanel.SetDock(status, Dock.Top); status.Margin = new Thickness(4, 0, 0, 12); body.Children.Add(status); body.Children.Add(list);
-            Turn(Frame("Similar photos", "Shots that look nearly the same. The one marked Best has the most detail, but look for yourself. Screenshots are left out.", body), draw); draw();
+            Turn(Frame("Similar photos", "Shots of the same moment, also when people moved a little. The one marked Best has the most detail, but look for yourself. Screenshots are left out.", body), draw); draw();
             var t = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) }; t.Tick += (s, e) => { mine.Front = body.IsVisible; if (filled || mine != Similar) { t.Stop(); return; } if (body.IsVisible) draw(); }; t.Start();
         }
 
-        UIElement SimilarRow(List<Item> g, Action changed)
+        UIElement SimilarRow(List<Item> g, Dictionary<Item, int> takes, Action changed)
         {
-            var all = new StackPanel { Margin = new Thickness(8, 4, 8, 0) }; Action fill = null; fill = () =>
+            var all = new StackPanel { Margin = new Thickness(8, 4, 8, 0) }; Action fill = null;
+            Action<List<List<Item>>> keep = sets =>
             {
-                all.Children.Clear(); var ex = Copies.Extras(g); var best = g.FirstOrDefault(i => i.Status != Status.Bin && i.Status != Status.Gone);
+                int n = 0; foreach (var s in sets)
+                {
+                    var sure = Copies.Sure(s); var best = s.FirstOrDefault(i => i.Status != Status.Bin && i.Status != Status.Gone); if (sure.Count == 0 && Copies.Extras(s).Count > 0) continue;
+                    if (best != null && best.Status == Status.None) Store.Set(best, Status.Keep); foreach (var i in sure) Store.Set(i, Status.Bin); n += sure.Count;
+                }
+                if (n == 0) Toast(Lost); else Toast(Say.Count(n, "photo is", "photos are") + " in the Bin. Click \"In the Bin\" under a photo to take it back."); fill(); changed();
+            };
+            fill = () =>
+            {
+                all.Children.Clear(); var ex = Copies.Extras(g);
                 var head = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-                var b = Look.Btn(Look.T(ex.Count == 0 ? "Sorted" : "Keep the best, bin the rest", 14, Look.Ink, true), ex.Count == 0 ? Look.Green : Look.Pink, () => { var sure = Copies.Sure(g); if (sure.Count == 0) { Toast(Lost); return; } if (best.Status == Status.None) Store.Set(best, Status.Keep); foreach (var i in sure) Store.Set(i, Status.Bin); fill(); changed(); }); b.IsEnabled = ex.Count > 0;
-                DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); var h = Look.T(Say.Count(g.Count, "photo", "photos") + Say.Dot + Say.Bytes(g.Sum(i => i.Size)), 16, Look.Text, true); h.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(h); all.Children.Add(head);
+                var b = Look.Btn(Look.T(ex.Count == 0 ? "Sorted" : "Keep the best, bin the rest", 14, Look.Ink, true), ex.Count == 0 ? Look.Green : Look.Pink, () => keep(new List<List<Item>> { g })); b.IsEnabled = ex.Count > 0;
+                DockPanel.SetDock(b, Dock.Right); head.Children.Add(b); int t; var sets = g.Where(i => i.Status != Status.Bin && i.Status != Status.Gone).GroupBy(i => takes.TryGetValue(i, out t) ? t : -1).Select(p => p.ToList()).ToList();
+                // The middle way for a group with differences in it: the best of every take stays.
+                if (sets.Count > 1 && sets.Any(p => Copies.Extras(p).Count > 0)) { var each = Look.Btn(Look.T("Keep " + sets.Count + " that differ", 14, Look.Text, true), Look.Back, () => keep(sets)); each.ToolTip = "Keeps the " + sets.Count + " photos that look the least alike, and bins the rest"; each.Margin = new Thickness(0, 0, 8, 0); DockPanel.SetDock(each, Dock.Right); head.Children.Add(each); }
+                var h = Look.T(Say.Count(g.Count, "photo", "photos") + Say.Dot + Say.Bytes(g.Sum(i => i.Size)), 16, Look.Text, true); h.VerticalAlignment = VerticalAlignment.Center; head.Children.Add(h); all.Children.Add(head);
                 var row = new WrapPanel(); all.Children.Add(row);
                 foreach (var i0 in g)
                 {

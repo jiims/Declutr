@@ -86,11 +86,11 @@ namespace Declutr
         static FileStream Open(string p) { var f = new FileStream(p, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); if (Quiet) Polite.Read(f, true); return f; }
 
         /// <summary>For comparing photos. Also says how big the photo really is, or 0 when only a preview could be had.</summary>
-        public static BitmapSource Decode(string path, int max, out int w, out int h) { w = h = 0; return (Media.NeedsShell(path) ? null : Large(path, max, out w, out h)) ?? Shell(path, max); }
-        static BitmapSource Large(string path, int max) { int w, h; return Large(path, max, out w, out h); }
-        static BitmapSource Large(string path, int max, out int w, out int h)
+        public static BitmapSource Decode(string path, int max, out int w, out int h, out long taken) { w = h = 0; taken = 0; return (Media.NeedsShell(path) ? null : Large(path, max, out w, out h, out taken)) ?? Shell(path, max); }
+        static BitmapSource Large(string path, int max) { int w, h; long taken; return Large(path, max, out w, out h, out taken); }
+        static BitmapSource Large(string path, int max, out int w, out int h, out long taken)
         {
-            w = h = 0;
+            w = h = 0; taken = 0;
             try
             {
                 int turn = 1;
@@ -98,7 +98,7 @@ namespace Declutr
                 {
                     var frame = BitmapDecoder.Create(f, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
                     w = frame.PixelWidth; h = frame.PixelHeight;
-                    try { var m = frame.Metadata as BitmapMetadata; if (m != null) { object o = m.GetQuery("System.Photo.Orientation"); if (o != null) turn = Convert.ToInt32(o); } }
+                    try { var m = frame.Metadata as BitmapMetadata; if (m != null) { object o = m.GetQuery("System.Photo.Orientation"); if (o != null) turn = Convert.ToInt32(o); o = m.GetQuery("System.Photo.DateTaken"); if (o is System.Runtime.InteropServices.ComTypes.FILETIME) { var at = (System.Runtime.InteropServices.ComTypes.FILETIME)o; taken = DateTime.FromFileTimeUtc((long)at.dwHighDateTime << 32 | (uint)at.dwLowDateTime).Ticks; } } }
                     catch (Exception) { }           // many formats have no such note
                 }
                 var b = new BitmapImage();

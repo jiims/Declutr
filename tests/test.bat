@@ -18,6 +18,7 @@ start "" /b cmd /c "python tests\make_dummies.py "%~1\media9" && "%~1\tests.exe"
 start "" /b cmd /c ""%~1\tests.exe" "%~1\folders" "%~1\data11" "%~1\shots-back" back > "%~1\back.txt" 2>&1 & echo done>> "%~1\back.txt""
 start "" /b cmd /c "python tests\make_trim.py "%~1\trim" && "%~1\tests.exe" "%~1\trim" "%~1\data12" "%~1\shots-trim" trim > "%~1\trim.txt" 2>&1 & echo done>> "%~1\trim.txt""
 start "" /b cmd /c "python tests\make_docs.py "%~1\docs" && "%~1\tests.exe" "%~1\docs" "%~1\data14" "%~1\shots-one" one > "%~1\one.txt" 2>&1 & echo done>> "%~1\one.txt""
+start "" /b cmd /c "python tests\make_moments.py "%~1\moments" && "%~1\tests.exe" "%~1\moments" "%~1\data15" "%~1\shots-moments" moments > "%~1\moments.txt" 2>&1 & echo done>> "%~1\moments.txt""
 python tests\make_dummies.py "%~1\media" && "%~1\tests.exe" "%~1\media" "%~1\data" "%~1\shots"
 if errorlevel 1 echo THE CORE PART FAILED
 :wait
@@ -32,8 +33,9 @@ findstr /b done "%~1\back.txt" >nul 2>&1 || goto wait
 findstr /b done "%~1\trim.txt" >nul 2>&1 || goto wait
 findstr /b done "%~1\stats.txt" >nul 2>&1 || goto wait
 findstr /b done "%~1\one.txt" >nul 2>&1 || goto wait
+findstr /b done "%~1\moments.txt" >nul 2>&1 || goto wait
 rem These measure how quick the app is, so they run one at a time.
 cmd /c "python tests\make_photos.py "%~1\ahead" 400 && "%~1\tests.exe" "%~1\ahead" "%~1\data13" "%~1\shots-ahead" ahead > "%~1\ahead.txt" 2>&1"
 cmd /c "python tests\make_photos.py "%~1\photos" 2000 && "%~1\tests.exe" "%~1\photos" "%~1\data8" "%~1\shots" full > "%~1\full.txt" 2>&1"
 cmd /c "python tests\make_long.py "%~1\long" && "%~1\tests.exe" "%~1\long" "%~1\data10" "%~1\shots-time" time > "%~1\time.txt" 2>&1"
-type "%~1\one.txt" & type "%~1\ahead.txt" & type "%~1\trim.txt" & type "%~1\back.txt" & type "%~1\time.txt" & type "%~1\bin.txt" & type "%~1\full.txt" & type "%~1\browse.txt" & type "%~1\stats.txt" & type "%~1\shrink.txt" & type "%~1\videos.txt" & type "%~1\screens.txt" & type "%~1\speed.txt"
+type "%~1\moments.txt" & type "%~1\one.txt" & type "%~1\ahead.txt" & type "%~1\trim.txt" & type "%~1\back.txt" & type "%~1\time.txt" & type "%~1\bin.txt" & type "%~1\full.txt" & type "%~1\browse.txt" & type "%~1\stats.txt" & type "%~1\shrink.txt" & type "%~1\videos.txt" & type "%~1\screens.txt" & type "%~1\speed.txt"

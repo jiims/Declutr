@@ -222,7 +222,7 @@ namespace Declutr
             string root = Path.GetFullPath(a[0]), data = Path.GetFullPath(a[1]); shots = Path.GetFullPath(a[2]); Directory.CreateDirectory(shots);
             if (a.Length > 3 && a[3] == "screens") return Screens(root, data, false);
             if (a.Length > 3 && a[3] == "videos") return Screens(root, data, true);
-            if (a.Length > 3 && a[3] == "one") return One(root, data); if (a.Length > 3 && a[3] == "trim") return TrimPage(root, data); if (a.Length > 3 && a[3] == "back") return BackPage(root, data); if (a.Length > 3 && a[3] == "time") return Timeline(root, data); if (a.Length > 3 && a[3] == "bin") return BinPage(root, data); if (a.Length > 3 && a[3] == "full") return Full(root, data); if (a.Length > 3 && a[3] == "ahead") return Ahead(root, data); if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
+            if (a.Length > 3 && a[3] == "one") return One(root, data); if (a.Length > 3 && a[3] == "moments") return Moments(root, data); if (a.Length > 3 && a[3] == "trim") return TrimPage(root, data); if (a.Length > 3 && a[3] == "back") return BackPage(root, data); if (a.Length > 3 && a[3] == "time") return Timeline(root, data); if (a.Length > 3 && a[3] == "bin") return BinPage(root, data); if (a.Length > 3 && a[3] == "full") return Full(root, data); if (a.Length > 3 && a[3] == "ahead") return Ahead(root, data); if (a.Length > 3 && a[3] == "speed") return Speed(root, data); if (a.Length > 3 && a[3] == "browse") return BrowsePage(root, data); if (a.Length > 3 && a[3] == "stats") return StatsPage(data); if (a.Length > 3 && a[3] == "maximise") return Maximise(data); if (a.Length > 3 && a[3] == "shrink") return Shrink(root, data);
             var near = new DateTime(2025, 12, 25);
             Is(Media.DateOf("IMG_20230412_1.jpg", near) == new DateTime(2023, 4, 12), "date from a phone name");
             Is(Media.DateOf("image_01_24122025.jpg", near) == new DateTime(2025, 12, 24), "date written day first");
@@ -289,6 +289,30 @@ namespace Declutr
             Is(s.Groups.Count == 3, "and only the exact copies besides"); st.Dispose(); st = new Store(dir); Is(all.Where(i => !i.Video && !i.Screenshot).All(i => st.Look(i) != null), "photos are looked at only once"); st.Dispose();
             var r = new Random(1); var many = new List<Item>(); var looks = new Looks[40000]; var eight = new byte[8]; for (int n = 0; n < looks.Length; n++) { many.Add(new Item { Path = n + ".jpg", Written = DateTime.UtcNow.AddSeconds(n) }); r.NextBytes(eight); ulong x = BitConverter.ToUInt64(eight, 0); r.NextBytes(eight); looks[n] = new Looks { Across = x, Down = BitConverter.ToUInt64(eight, 0), W = 4, H = 3, Contrast = 50, Tint = new byte[12] }; }
             var t = System.Diagnostics.Stopwatch.StartNew(); int found = Similar.Group(many, looks, () => false).Count; Console.WriteLine("      compared 40,000 photos in " + t.ElapsedMilliseconds + " ms"); Is(found == 0 && t.ElapsedMilliseconds < 20000, "40,000 different photos stay apart, in good time");
+            looks = Enumerable.Range(0, 1000).Select(n => { var d = new double[Moment.N * Moment.N]; for (int k = 0; k < d.Length; k++) d[k] = 100 + 80 * Math.Sin(k % Moment.N * (0.2 + n % 37 * 0.02) + n) * Math.Cos(k / Moment.N * (0.2 + n % 23 * 0.03)); return new Looks { W = 4, H = 3, Contrast = 50, Tint = new byte[12], Across = (ulong)n * 77, Down = (ulong)n * 1234567, Mini = Moment.Pack(d) }; }).ToArray(); many = many.Take(1000).ToList(); for (int n = 0; n < 1000; n++) many[n].Written = new DateTime(2025, 1, 1).AddSeconds(n * 0.5);
+            t.Restart(); Similar.Group(many, looks, () => false); Console.WriteLine("      compared 1,000 photos of one busy hour in " + t.ElapsedMilliseconds + " ms"); Is(t.ElapsedMilliseconds < 30000, "a thousand photos within ten minutes don't take forever");
+        }
+
+        /// <summary>Shots of one moment go together, other moments don't.</summary>
+        static int Moments(string root, string data)
+        {
+            var st = new Store(Path.Combine(data, "core")); var all = ScanAll(root, st); var s = new Similar(); s.Run(all, st); Func<string, List<Item>> of = name => s.Groups.FirstOrDefault(g => g.Any(i => i.Name == name + ".jpg"));
+            foreach (var g in s.Groups) Console.WriteLine("      " + string.Join(" | ", g.Select(i => i.Name.Replace(".jpg", "") + " [" + s.Takes[i] + "]")));
+            Is(Enumerable.Range(0, 4).All(p => { var g = of("place " + p + ", 0"); return g != null && g.Count == 5 && g.All(i => i.Name.StartsWith("place " + p + ", ") && !i.Name.Contains("year")); }), "five poses in one place are one group, and four places stay four, whatever the dates of the files say");
+            Is(of("place 0, a year later") == null, "the same place a year later stays apart"); var b = of("double 1"); Is(b != null && b.Count == 3 && s.Takes[b.First(i => i.Name == "double 1.jpg")] == s.Takes[b.First(i => i.Name == "double 2.jpg")] && s.Takes[b.First(i => i.Name == "double, other pose.jpg")] != s.Takes[b[0].Name == "double, other pose.jpg" ? b[1] : b[0]], "two near doubles are one take, the third shot is another");
+            Is(!s.Groups.Any(g => g.Any(i => i.Name == "walk 00.jpg") && g.Any(i => i.Name == "walk 15.jpg")), "a walk along a street isn't one moment"); var again = new Similar(); again.Run(all, st); Is(again.Groups.Count == s.Groups.Count && again.Groups.Zip(s.Groups, (x, y) => x.SequenceEqual(y)).All(x => x), "the second time gives the same groups");
+            var i0 = all.First(i => i.Name == "double 1.jpg"); string was = st.Look(i0); var parts = was.Split(' '); st.SetLook(i0, string.Join(" ", parts.Take(9))); new Similar().Run(all, st); Is(parts.Length == 11 && st.Look(i0) == was, "what 1.0 remembered is looked at once more"); st.Dispose();
+            new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
+            foreach (int wide in new[] { 1200, 760 })
+            {
+                var w = new MainWindow(Path.Combine(data, "ui" + wide), null) { WindowStartupLocation = WindowStartupLocation.Manual, Left = -4000, Top = 0, Width = wide, Height = 900, ShowActivated = false, ShowInTaskbar = false }; w.Settings.Welcomed = true; w.Show(); w.Open(root); for (int n = 0; n < 600 && !(w.Similar != null && w.Similar.Done); n++) Pump(100);
+                w.Home(); Pump(300); Press(w, "Similar photos"); Pump(2500); Shot(w, "moments-" + wide);
+                var g = w.Similar.Groups.First(x => x.Any(i => i.Name == "double 1.jpg")); Func<Status, int> count = x => g.Count(i => i.Status == x);
+                var row = (UIElement)typeof(MainWindow).GetMethod("SimilarRow", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(w, new object[] { g, w.Similar.Takes, new Action(() => { }) }); var host = new Window { Content = row, Background = w.Background, Width = wide, Height = 420, Left = -4000, Top = 0, ShowInTaskbar = false, ShowActivated = false }; host.Show(); Pump(900);
+                if (wide == 1200) { Press(host, "Keep 2 that differ"); Pump(200); Is(count(Status.Keep) == 2 && count(Status.Bin) == 1, "two that differ: only the near double goes"); } else { Press(host, "Keep the best, bin the rest"); Pump(200); Is(count(Status.Keep) == 1 && count(Status.Bin) == 2 && g[0].Status == Status.Keep, "the best of all: one stays"); }
+                Shot(w, "moments-toast-" + wide); host.Close(); Is(all.All(i => File.Exists(i.Path)), "nothing leaves the folder"); w.Close();
+            }
+            return bad;
         }
 
         static void Report(string dir)

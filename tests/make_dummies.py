@@ -26,7 +26,7 @@ open(p("Broken", "notes.txt"), "w").write("not a photo")
 shutil.copy2(p("Trips", "IMG_20230412_1.jpg"), p("Copies", "copy A.jpg")); shutil.copy2(p("Trips", "IMG_20230412_1.jpg"), p("Copies", "copy B.jpg"))
 b = random.Random(1).randbytes(300000)
 open(p("Copies", "same size 1.bmp"), "wb").write(b); open(p("Copies", "same size 2.bmp"), "wb").write(b[:150000] + b"X" + b[150001:])   # differs only in the middle
-def vid(f, *a): subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=1280x720:d=6:r=30", "-f", "lavfi", "-i", "sine=d=6", *a, "-pix_fmt", "yuv420p", "-shortest", f], check=True)
+def vid(f, *a): subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc=s=1280x720:d=6:r=30", "-f", "lavfi", "-i", "sine=d=6,volume=0.0003", *a, "-pix_fmt", "yuv420p", "-shortest", f], check=True)   # a tone far too soft to hear: the tests play these clips
 vid(p("Clips", "wide clip.mp4"), "-c:v", "libx264", "-c:a", "aac", "-b:v", "6M")
 vid(p("Clips", "hevc clip.mp4"), "-c:v", "libx265", "-x265-params", "log-level=error", "-tag:v", "hvc1", "-c:a", "aac")
 vid(p("Clips", "mkv clip.mkv"), "-c:v", "libx264", "-c:a", "aac")

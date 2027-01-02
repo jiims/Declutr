@@ -47,7 +47,7 @@ The code is in the `mac` folder. The rest of this page is about the Windows app.
 - PDF, Word and PowerPoint files, with a preview of their pages. Turn pages with the wheel or the buttons, and press Space to read one large
 - Several folders at once, also on different drives. Copies and similar photos are found across all of them
 - Exact copies: finds files that are the same byte for byte, and always leaves one. This and similar photos are looked for in the background as soon as you open a folder
-- Similar photos: groups shots that look nearly the same, so you can keep the best one. Seen large, ↓ puts a photo in the Bin and ↑ takes it back or keeps it
+- Similar photos: groups shots of the same moment, also when people change their pose, so you can keep the best one, or a few that differ. Seen large, ↓ puts a photo in the Bin and ↑ takes it back or keeps it
 - Blurry or dark: gathers photos that look out of focus or almost black, so you can bin them in one go. It is a guess, so have a look first
 - Shrink videos: makes big MP4 and MOV videos smaller with the converter in Windows, at 1080p or in their own size
 - Move: one key sends a file to a folder you choose, and undo brings it back
